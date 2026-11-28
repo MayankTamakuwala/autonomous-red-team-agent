@@ -10,6 +10,10 @@ Usage:
     action = host * len(ACTION_TYPES) + ACTION_TYPES.index("e_ssh")
     obs, reward, done, truncated, info = env.step(action)
     env.action_mask                  # which actions this network has
+
+
+Networks that use other names (like NASim's generated ones, which say "srv_0" instead of "ssh")
+pass `aliases`, a dict from their names to the shared names. See src/env/generated.py.
 """
 
 import gymnasium as gym
@@ -43,10 +47,15 @@ class CommonView(gym.Wrapper):
     this network.
     """
 
-    def __init__(self, env):
+    def __init__(self, env, aliases=None):
         super().__init__(env)
+        aliases = aliases or {}
         scenario = env.unwrapped.scenario
         self.hosts = list(scenario.address_space)
+
+        def rename(names):
+            """This network's names, translated to the shared names where an alias exists."""
+            return [aliases.get(name, name) for name in names]
 
         # Where status, OS, services, and processes start in this network's grid
         status_start = len(scenario.subnets) + max(scenario.subnets)
@@ -59,9 +68,9 @@ class CommonView(gym.Wrapper):
             return [start + own.index(name) if name in own else None for name in shared]
 
         feature_cols = (
-            columns(OS, scenario.os, os_start)
-            + columns(SERVICES, scenario.services, services_start)
-            + columns(PROCESSES, scenario.processes, processes_start)
+            columns(OS, rename(scenario.os), os_start)
+            + columns(SERVICES, rename(scenario.services), services_start)
+            + columns(PROCESSES, rename(scenario.processes), processes_start)
         )
 
         # Which columns of this network's grid get copied into the common view
@@ -75,8 +84,11 @@ class CommonView(gym.Wrapper):
         # For each host and action type: this network's action number (-1 if it doesn't have it)
         self.action_table = np.full((len(self.hosts), len(ACTION_TYPES)), -1)
         for env_action, act in enumerate(env.unwrapped.action_space.actions):
+            name = aliases.get(act.name, act.name)
+            if name is None:  # an action this network has but the agent shouldn't use
+                continue
             host = self.hosts.index(act.target)
-            self.action_table[host, ACTION_TYPES.index(act.name)] = env_action
+            self.action_table[host, ACTION_TYPES.index(name)] = env_action
         self.action_mask = (self.action_table >= 0).flatten()
 
         # The new sizes
