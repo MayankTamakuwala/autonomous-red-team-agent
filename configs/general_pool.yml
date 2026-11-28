@@ -1,0 +1,54 @@
+# The general agent trained on the whole pool (issue #26).
+seed: 0
+
+# Every episode is played on a network picked from here
+pool:
+  scenarios: [tiny, tiny-small, small-honeypot, small-linear, medium-single-site]
+  generated:
+    hosts: [3, 12]   # fewest and most hosts, both included
+    seeds: [0, 199]  # generator seeds, both included: 200 networks
+# Share of episodes played on generated networks (the rest are on scenarios)
+generated_fraction: 0.5
+
+# Never trained on; kept for testing on unseen networks (issue #27).
+# Training refuses to start if any of these are also in the pool.
+held_out:
+  scenarios: [medium-multi-site]
+  generated_seeds: [1000, 1049]
+
+# Test episodes (epsilon = 0) every eval_every episodes, on the pool's scenarios plus its first
+# validation_generated generated networks. The checkpoint is the best mean test reward.
+validation_generated: 5
+eval_every: 50
+test_max_steps: 300
+
+# How long to train. Episodes stop at each network's own step limit, or max_episode_steps if
+# it doesn't set one (generated networks don't).
+total_steps: 300000
+max_episode_steps: 1000
+
+# Network and learning
+hidden_size: 128
+lr: 0.00025
+gamma: 0.9
+double_dqn: true
+
+# Replay buffer
+batch_size: 32
+buffer_capacity: 100000
+learning_starts: 5000
+train_every: 1
+
+# Target network
+target_update: 1000
+
+# Exploration (epsilon drops from start to end over eps_decay_steps)
+eps_start: 1.0
+eps_end: 0.05
+eps_decay_steps: 150000
+
+# Print a progress line every N episodes
+log_every: 50
+
+# "cpu", "cuda" (NVIDIA GPU), or "mps" (Mac GPU)
+device: cpu

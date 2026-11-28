@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.env.layout_guard import LayoutGuard
 from src.env.memory_wrapper import MemoryWrapper
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -59,6 +60,9 @@ def make_env(scenario, seed=None, memory=True):
             env = pengym.load(str(scenario), flat_obs=flat_obs)
         else:
             env = pengym.create_environment(str(scenario), flat_obs=flat_obs)
+
+    # Save this network's HostVector layout now, before another network overwrites it
+    env = LayoutGuard(env)
 
     if seed is not None:
         np.random.seed(seed)

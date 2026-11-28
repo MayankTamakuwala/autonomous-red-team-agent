@@ -1,22 +1,27 @@
 # pylint: disable=duplicate-code
-"""Train the general (host-wise) DQN agent.
+"""Train the general (host-wise) DQN agent on one network or on a pool of networks.
 
 Usage:
-    python scripts/train_general.py --config configs/general_tiny.yml
-    python scripts/train_general.py --config configs/general_tiny.yml --seed 1
+    python scripts/train_general.py --config configs/general_tiny.yml   # tiny only
+    python scripts/train_general.py --config configs/general_pool.yml   # the whole pool
+    python scripts/train_general.py --config configs/general_pool.yml --seed 1
 
-Run name: <config filename or --name>_<dqn or ddqn>_seed<N>, e.g. general_tiny_ddqn_seed0.
+Run name: <config filename or --name>_<dqn or ddqn>_seed<N>, e.g. general_pool_ddqn_seed0.
 
-Unlike scripts/train.py, the agent sees the network through CommonView and uses HostQNetwork,
-so the same agent can play networks of any size.
+Unlike scripts/train.py, the agent sees every network through CommonView and uses
+HostQNetwork, so the same agent can play networks of any size. With a `pool` in the config,
+each episode is played on a network picked from it (see src/env/pool.py). Networks under
+`held_out` are never trained on; they're kept for testing on unseen networks.
 
-The checkpoint is picked by a test episode with epsilon = 0 (no random moves), played on a
-separate copy of the network every eval_every episodes. Training episodes include random moves,
-which can hide an agent that loops.
+The checkpoint is picked by test episodes with epsilon = 0 (no random moves): every eval_every
+episodes, one on each validation network (the pool's scenarios plus its first
+validation_generated generated networks), played on separate copies of them. The checkpoint is
+saved when the mean test reward is a new best. Training episodes include random moves, which
+can hide an agent that loops.
 
 Writes:
-    results/<run_name>/episodes.csv   one row per training episode
-    results/<run_name>/tests.csv      one row per test episode
+    results/<run_name>/episodes.csv   one row per training episode, with the network it used
+    results/<run_name>/tests.csv      one row per test episode (one per validation network)
     results/<run_name>/config.yml     the exact settings used for this run
     checkpoints/<run_name>.pt         the Q-network with the best test episode
 """
@@ -42,15 +47,19 @@ from src.agent.dqn_agent import DQNAgent
 from src.agent.greedy import greedy_episode
 from src.agent.host_replay_buffer import HostReplayBuffer
 from src.agent.schedules import linear_epsilon
-from src.env.common_view import CommonView
-from src.env.env_setup import make_env
+from src.env.pool import NetworkPool, check_held_out, generated_names, step_limit
 
 # pylint: enable=wrong-import-position
 
 # Used for any setting a config file leaves out. gamma and lr are the values that solved tiny
 # on 10 of 10 seeds with this agent (see issue #25).
 DEFAULTS = {
+    # Without a pool, train on this one scenario
     "scenario": "external/PenGym/database/scenarios/tiny.yml",
+    "pool": None,
+    "held_out": None,
+    "generated_fraction": 0.5,
+    "validation_generated": 5,
     "seed": 0,
     "total_steps": 20_000,
     "max_episode_steps": 1000,
@@ -68,6 +77,7 @@ DEFAULTS = {
     "eps_decay_steps": 10_000,
     "log_every": 20,
     "eval_every": 20,
+    "test_max_steps": 300,
     "device": "cpu",
 }
 
@@ -81,7 +91,7 @@ EPISODE_COLUMNS = [
     "mean_loss",
     "network",
 ]
-TEST_COLUMNS = ["episode", "total_steps", "steps", "reward", "goal_reached"]
+TEST_COLUMNS = ["episode", "total_steps", "network", "steps", "reward", "goal_reached"]
 
 
 def load_config(path, seed_override=None, run_name_override=None):
@@ -103,21 +113,55 @@ def set_seeds(seed):
     torch.manual_seed(seed)
 
 
-def build_env(scenario, seed):
-    """A scenario file seen through CommonView, so the host-wise agent can play it."""
-    return CommonView(make_env(scenario, seed=seed))
+def networks_from_config(cfg):
+    """The training scenarios, generated networks, and validation networks the config asks for.
+
+    Without a `pool`, the pool is just the config's `scenario`. Raises ValueError if a held-out
+    network is also in the pool.
+    """
+    pool = cfg["pool"] or {"scenarios": [Path(cfg["scenario"]).stem]}
+    scenarios = list(pool.get("scenarios", []))
+    generated_cfg = pool.get("generated")
+    generated = generated_names(**generated_cfg) if generated_cfg else []
+
+    held_out = cfg["held_out"] or {}
+    check_held_out(
+        scenarios,
+        generated_cfg["seeds"] if generated_cfg else None,
+        held_out.get("scenarios", []),
+        held_out.get("generated_seeds"),
+    )
+
+    validation = scenarios + generated[: cfg["validation_generated"]]
+    return scenarios, generated, validation
+
+
+def run_validation(agent, validation_pool, cfg):
+    """One test episode (epsilon = 0) on every validation network.
+
+    Returns a list of (network, steps, reward, goal reached) and the mean reward.
+    """
+    results = []
+    for name in validation_pool.names:
+        env = validation_pool.get(name)
+        limit = min(step_limit(env, cfg["max_episode_steps"]), cfg["test_max_steps"])
+        reward, steps, goal = greedy_episode(agent, env, limit, seed=cfg["seed"])
+        results.append((name, steps, reward, goal))
+    return results, float(np.mean([reward for _, _, reward, _ in results]))
 
 
 # pylint: disable-next=too-many-arguments
-def run_episodes(cfg, env, test_env, agent, buffer, out):
+def run_episodes(cfg, pool, validation_pool, agent, buffer, out):
     """Main loop: act, store, learn, log each episode, and test every eval_every episodes.
 
+    pool: picks each episode's network. validation_pool: holds the test copies.
     out: dict with "episodes" and "tests" (csv writers), "devnull" (a file that discards
     PenGym's prints), and "checkpoint" (where the best network is saved).
     """
-    network = Path(cfg["scenario"]).stem
     best_test = float("-inf")
     episode = 0
+    network, env = pool.pick()
+    limit = step_limit(env, cfg["max_episode_steps"])
     obs, _ = env.reset(seed=cfg["seed"])
     ep_reward, ep_steps, ep_losses = 0.0, 0, []
     recent_rewards = []
@@ -144,7 +188,7 @@ def run_episodes(cfg, env, test_env, agent, buffer, out):
         if step % cfg["target_update"] == 0:
             agent.sync_target()
 
-        if not (done or truncated or ep_steps >= cfg["max_episode_steps"]):
+        if not (done or truncated or ep_steps >= limit):
             continue
 
         # 5. Episode over: log it
@@ -162,17 +206,22 @@ def run_episodes(cfg, env, test_env, agent, buffer, out):
             )
             recent_rewards = []
 
-        # 6. Test with no random moves, and keep the network with the best test episode
+        # 6. Test with no random moves on every validation network, and keep the network
+        #    with the best mean test reward
         if episode % cfg["eval_every"] == 0:
-            test_reward, test_steps, test_goal = greedy_episode(
-                agent, test_env, cfg["max_episode_steps"], seed=cfg["seed"]
-            )
-            out["tests"].writerow([episode, step, test_steps, test_reward, test_goal])
-            if test_reward > best_test:
-                best_test = test_reward
+            results, mean_test = run_validation(agent, validation_pool, cfg)
+            for name, test_steps, test_reward, test_goal in results:
+                out["tests"].writerow([episode, step, name, test_steps, test_reward, test_goal])
+            solved = sum(goal for _, _, _, goal in results)
+            print(f"  Test: mean reward {mean_test:.1f}, solved {solved}/{len(results)}")
+            if mean_test > best_test:
+                best_test = mean_test
                 agent.save(out["checkpoint"])
-                print(f"  New best test: {test_reward:.1f} in {test_steps} steps, saved")
+                print("  New best test, saved")
 
+        # 7. Next episode, on a newly picked network
+        network, env = pool.pick()
+        limit = step_limit(env, cfg["max_episode_steps"])
         obs, _ = env.reset(seed=cfg["seed"] + episode)
         ep_reward, ep_steps, ep_losses = 0.0, 0, []
 
@@ -180,8 +229,11 @@ def run_episodes(cfg, env, test_env, agent, buffer, out):
 def train(cfg):
     """Build everything from the config, train, and save results and the best network."""
     set_seeds(cfg["seed"])
-    env = build_env(cfg["scenario"], cfg["seed"])
-    test_env = build_env(cfg["scenario"], cfg["seed"])
+    scenarios, generated, validation = networks_from_config(cfg)
+    pool = NetworkPool(scenarios, generated, cfg["generated_fraction"], seed=cfg["seed"])
+    # Separate copies for testing, so a test never interrupts a training episode. This pool
+    # is never picked from; it only builds and keeps the validation networks.
+    validation_pool = NetworkPool(validation, seed=cfg["seed"])
     agent = DQNAgent(
         hidden_size=cfg["hidden_size"],
         lr=cfg["lr"],
@@ -200,7 +252,11 @@ def train(cfg):
     checkpoint = REPO_ROOT / "checkpoints" / f"{cfg['run_name']}.pt"
     checkpoint.parent.mkdir(exist_ok=True)
 
-    print(f"Training {cfg['run_name']} on {cfg['scenario']} for {cfg['total_steps']} steps")
+    print(
+        f"Training {cfg['run_name']} for {cfg['total_steps']} steps on {len(scenarios)} "
+        f"scenarios and {len(generated)} generated networks "
+        f"({len(validation)} used for testing)"
+    )
     with (
         open(run_dir / "episodes.csv", "w", newline="", encoding="utf-8") as episodes_file,
         open(run_dir / "tests.csv", "w", newline="", encoding="utf-8") as tests_file,
@@ -214,7 +270,7 @@ def train(cfg):
         }
         out["episodes"].writerow(EPISODE_COLUMNS)
         out["tests"].writerow(TEST_COLUMNS)
-        run_episodes(cfg, env, test_env, agent, buffer, out)
+        run_episodes(cfg, pool, validation_pool, agent, buffer, out)
 
     print(f"Saved results to {run_dir} and best Q-network to {checkpoint}")
 

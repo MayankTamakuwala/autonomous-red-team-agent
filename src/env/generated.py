@@ -19,6 +19,7 @@ import nasim
 
 from src.env.common_view import EXPLOITS, OS, PRIVESCS, PROCESSES, SERVICES, CommonView
 from src.env.memory_wrapper import MemoryWrapper
+from src.env.layout_guard import LayoutGuard
 
 # Generator settings that match our scenario files: the shared counts, two sensitive hosts
 # worth 100 each, and no reward for ordinary hosts or for discovering hosts.
@@ -83,4 +84,6 @@ def make_generated_env(n_hosts, seed, **overrides):
     """
     settings = {**GENERATOR_SETTINGS, **overrides}
     env = nasim.generate(n_hosts, len(SERVICES), flat_obs=False, seed=seed, **settings)
-    return CommonView(MemoryWrapper(env), aliases=generated_aliases(env.unwrapped.scenario))
+    return CommonView(
+        MemoryWrapper(LayoutGuard(env)), aliases=generated_aliases(env.unwrapped.scenario)
+    )
