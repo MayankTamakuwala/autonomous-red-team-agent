@@ -77,7 +77,10 @@ def comparison_figure(labeled_logs, size=(9.0, 6.0), dpi=100, window=20):
             steps, mean, std = group_curve(group.logs, column, window)
             ax.plot(steps, mean, color=color, linewidth=2.0, label=group.legend)
             if len(group.logs) > 1:
-                ax.fill_between(steps, mean - std, mean + std, color=color, alpha=0.18, lw=0)
+                low = mean - std
+                if column == "steps":  # an episode can't take fewer than 0 steps
+                    low = np.maximum(low, 0)
+                ax.fill_between(steps, low, mean + std, color=color, alpha=0.18, lw=0)
 
     steps_ax.set_xlabel(STEPS_LABEL, color=MUTED)
     for ax in (reward_ax, steps_ax):
