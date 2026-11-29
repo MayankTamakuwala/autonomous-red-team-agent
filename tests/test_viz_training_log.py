@@ -4,33 +4,58 @@ import csv
 
 import numpy as np
 
+from scripts.train import CSV_COLUMNS
 from src.viz.charts import figure_pixels, save_training_figure, training_figure
 from src.viz.training_log import moving_average, read_log
 
-COLUMNS = ["episode", "total_steps", "steps", "reward", "goal_reached", "epsilon", "mean_loss"]
+# What train.py wrote before it logged redundant and noisy actions
+OLD_COLUMNS = ["episode", "total_steps", "steps", "reward", "goal_reached", "epsilon", "mean_loss"]
 
 
-def write_log(path, n=30):
-    """A CSV shaped like the one scripts/train.py writes."""
+def write_log(path, n=30, actions=False):
+    """A CSV shaped like the one scripts/train.py writes. With actions=False it has no redundant
+    or noisy columns, like logs from before they existed."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    columns = CSV_COLUMNS if actions else OLD_COLUMNS
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(COLUMNS)
+        writer.writerow(columns)
         total = 0
         for episode in range(n):
             steps = max(6, 100 - 3 * episode)
             total += steps
-            writer.writerow([episode, total, steps, 200 - steps, episode % 7 != 3, 0.5, ""])
+            row = {
+                "episode": episode,
+                "total_steps": total,
+                "steps": steps,
+                "reward": 200 - steps,
+                "train_reward": 200 - 2 * steps,
+                "redundant": steps // 2,
+                "noisy": steps // 5,
+                "goal_reached": episode % 7 != 3,
+                "epsilon": 0.5,
+                "mean_loss": "",
+            }
+            writer.writerow([row[column] for column in columns])
     return path
 
 
 def test_read_log(tmp_path):
-    """Columns come back as arrays, and the run name is the folder's name."""
+    """Columns come back as arrays, and the run name is the folder's name. An old log has no
+    redundant or noisy counts."""
     log = read_log(write_log(tmp_path / "tiny_seed0" / "episodes.csv"))
     assert len(log) == 30 and log.run_name == "tiny_seed0"
     assert log.steps[0] == 100 and log.reward[0] == 100.0
     assert log.total_steps[-1] == log.steps.sum()
     assert log.goal_reached.sum() == 26
+    assert log.redundant is None and log.noisy is None
+
+
+def test_read_log_with_action_counts(tmp_path):
+    """A log with every column scripts/train.py writes also gives redundant and noisy counts."""
+    log = read_log(write_log(tmp_path / "run" / "episodes.csv", actions=True))
+    np.testing.assert_array_equal(log.redundant, log.steps // 2)
+    np.testing.assert_array_equal(log.noisy, log.steps // 5)
 
 
 def test_moving_average():

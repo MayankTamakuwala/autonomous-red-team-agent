@@ -159,6 +159,16 @@ takes control from the step on screen.
 **Keys:** Space play/pause · ←/→ step · Home/End jump · +/− speed · A switch between the trained and
 random agent · N new episode · G show the hidden ground truth on hover · H list all keys.
 
+**Comparing runs:** `scripts/compare_runs.py` puts the training curves of several runs on one chart
+and saves it as an image. Runs that differ only by seed are averaged into one line, with a band for
+the spread across seeds. Besides reward and steps per episode, it plots the share of actions that
+were redundant and noisy. This compares the three rewards on tiny-small and saves
+`results/comparison_tiny-small.png`:
+
+```bash
+python scripts/compare_runs.py --config tiny-small --groups ddqn_default ddqn_sparse ddqn_shaped
+```
+
 ## Reproducing Results
 
 **Reward modes** (sparse, default, and shaped reward on five scenarios): the results and the

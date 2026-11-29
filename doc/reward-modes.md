@@ -188,6 +188,7 @@ python scripts/train.py --config configs/tiny-small.yml --reward shaped \
 python scripts/evaluate.py --config configs/tiny-small.yml --reward shaped
 python scripts/evaluate.py --config configs/tiny-small.yml --reward shaped --name tiny-small-p2
 
-# Training curves of every mode on one chart
-python scripts/compare_runs.py --config tiny-small
+# Training curves of the three rewards on one chart: reward, steps, and redundant and noisy
+# actions, averaged over the 5 seeds. Saves results/comparison_tiny-small.png
+python scripts/compare_runs.py --config tiny-small --groups ddqn_default ddqn_sparse ddqn_shaped
 ```

@@ -8,7 +8,7 @@ import numpy as np
 
 
 @dataclass(frozen=True)
-class TrainingLog:
+class TrainingLog:  # pylint: disable=too-many-instance-attributes
     """One training run's per-episode columns, as NumPy arrays."""
 
     path: Path
@@ -17,6 +17,9 @@ class TrainingLog:
     steps: np.ndarray
     reward: np.ndarray
     goal_reached: np.ndarray
+    # Redundant and noisy actions per episode. None for logs written before these columns existed.
+    redundant: np.ndarray | None = None
+    noisy: np.ndarray | None = None
 
     @property
     def run_name(self):
@@ -31,14 +34,25 @@ def read_log(path):
     """Read an episodes.csv file. Columns the charts don't use are ignored."""
     path = Path(path)
     with open(path, newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+        reader = csv.DictReader(f)
+        rows = list(reader)
+        columns = reader.fieldnames or []
+
+    def ints(column):
+        return np.array([int(r[column]) for r in rows], dtype=int)
+
+    def optional_ints(column):
+        return ints(column) if column in columns else None
+
     return TrainingLog(
         path=path,
-        episode=np.array([int(r["episode"]) for r in rows], dtype=int),
-        total_steps=np.array([int(r["total_steps"]) for r in rows], dtype=int),
-        steps=np.array([int(r["steps"]) for r in rows], dtype=int),
+        episode=ints("episode"),
+        total_steps=ints("total_steps"),
+        steps=ints("steps"),
         reward=np.array([float(r["reward"]) for r in rows], dtype=float),
         goal_reached=np.array([r["goal_reached"] == "True" for r in rows], dtype=bool),
+        redundant=optional_ints("redundant"),
+        noisy=optional_ints("noisy"),
     )
 
 
