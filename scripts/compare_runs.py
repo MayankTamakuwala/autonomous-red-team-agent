@@ -1,15 +1,15 @@
 """Overlay the training curves of several runs on one chart and save it as an image.
 
 Usage:
-    python scripts/compare_runs.py --config tiny          # every tiny run, grouped by algorithm
-    python scripts/compare_runs.py tiny_ddqn_seed0 tiny_ddqn_seed1 tiny_ddqn_seed2
-    python scripts/compare_runs.py tiny_dqn_seed{0..4}=DQN tiny_ddqn_seed{0..4}="Double DQN"
+    python scripts/compare_runs.py --config tiny    # every tiny run, grouped by algorithm + reward
+    python scripts/compare_runs.py tiny_ddqn_default_seed0 tiny_ddqn_default_seed1
+    python scripts/compare_runs.py tiny_ddqn_sparse_seed0=sparse tiny_ddqn_shaped_seed0=shaped
 
 --config NAME finds every run in results/ named <NAME>_<group>_seed<N>, the way
 scripts/train.py names runs, and averages each group's seeds into one curve. The group is
-whatever sits between the config name and the seed (dqn, ddqn, ...), so "tiny" matches
-tiny_ddqn_seed0 but not tiny-small_ddqn_seed0. NAME can also be a config path like
-configs/tiny.yml.
+whatever sits between the config name and the seed (ddqn_default, ddqn_shaped, ...), so "tiny"
+matches tiny_ddqn_default_seed0 but not tiny-small_ddqn_default_seed0. NAME can also be a
+config path like configs/tiny.yml.
 
 Each RUN argument is RUN or RUN=LABEL. RUN is a folder name in results/, or a path to a run
 folder or to its episodes.csv. Without a label, the run's name is used. Runs that share a label
@@ -75,7 +75,8 @@ def main():
     )
     parser.add_argument("runs", nargs="*", metavar="RUN[=LABEL]", help="Runs to overlay")
     parser.add_argument(
-        "--config", help="Compare every run of this config, grouped by algorithm (e.g. tiny)"
+        "--config",
+        help="Compare every run of this config, grouped by algorithm and reward (e.g. tiny)",
     )
     parser.add_argument(
         "--out",
@@ -91,7 +92,8 @@ def main():
     if args.config:
         found = config_runs(args.config)
         if not found:
-            sys.exit(f"No runs named {Path(args.config).stem}_<algorithm>_seed<N> in results/")
+            stem = Path(args.config).stem
+            sys.exit(f"No runs named {stem}_<algorithm>_<reward>_seed<N> in results/")
         labeled_runs += [(str(folder), group) for group, folder in found]
 
     labeled_logs = []

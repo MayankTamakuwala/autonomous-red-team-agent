@@ -1,14 +1,15 @@
 """Open the demo GUI: replay an attack on the network map, play it, and see training charts.
 
 Usage:
-    python scripts/visualize.py --run tiny_seed0           # trained agent + its charts
-    python scripts/visualize.py --run tiny_seed2           # another seed of the same config
-    python scripts/visualize.py --run tiny_seed0 --manual  # you pick the actions
-    python scripts/visualize.py                            # the most recently trained run
+    python scripts/visualize.py --run tiny_ddqn_default_seed0           # trained agent + charts
+    python scripts/visualize.py --run tiny_ddqn_default_seed2           # another seed
+    python scripts/visualize.py --run tiny_ddqn_default_seed0 --manual  # you pick the actions
+    python scripts/visualize.py                                         # most recent run
     python scripts/visualize.py --scenario external/PenGym/database/scenarios/small-honeypot.yml
-    python scripts/visualize.py --run tiny_seed0 --save-charts tiny.png
+    python scripts/visualize.py --run tiny_ddqn_default_seed0 --save-charts tiny.png
 
-A run is what scripts/train.py writes for one config and seed, named <config>_seed<N>:
+A run is what scripts/train.py writes for one config, algorithm, reward mode, and seed, named
+<config>_<dqn or ddqn>_<reward>_seed<N>:
 results/<run>/config.yml (its settings, including the scenario), results/<run>/episodes.csv,
 and checkpoints/<run>.pt. Without a checkpoint, the replay uses a random agent.
 """
@@ -43,7 +44,9 @@ def parse_args():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--run", help="Run name, e.g. tiny_seed0 (default: most recent run)")
+    source.add_argument(
+        "--run", help="Run name, e.g. tiny_ddqn_default_seed0 (default: most recent run)"
+    )
     source.add_argument("--scenario", help="Scenario .yml path or NASim name, without a run")
     parser.add_argument("--model", help="Checkpoint to load instead of the run's own")
     parser.add_argument("--log", help="episodes.csv to chart instead of the run's own")
