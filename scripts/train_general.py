@@ -161,7 +161,7 @@ def run_episodes(cfg, pool, validation_pool, agent, buffer, out):
     best_test = float("-inf")
     episode = 0
     network, env = pool.pick()
-    limit = step_limit(env, cfg["max_episode_steps"])
+    limit = min(step_limit(env, cfg["max_episode_steps"]), cfg["max_episode_steps"])
     obs, _ = env.reset(seed=cfg["seed"])
     ep_reward, ep_steps, ep_losses = 0.0, 0, []
     recent_rewards = []
@@ -221,7 +221,7 @@ def run_episodes(cfg, pool, validation_pool, agent, buffer, out):
 
         # 7. Next episode, on a newly picked network
         network, env = pool.pick()
-        limit = step_limit(env, cfg["max_episode_steps"])
+        limit = min(step_limit(env, cfg["max_episode_steps"]), cfg["max_episode_steps"])
         obs, _ = env.reset(seed=cfg["seed"] + episode)
         ep_reward, ep_steps, ep_losses = 0.0, 0, []
 
