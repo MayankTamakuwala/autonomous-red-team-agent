@@ -45,7 +45,7 @@ sys.path.insert(0, str(REPO_ROOT))
 # pylint: disable=wrong-import-position
 from src.agent.dqn_agent import DQNAgent
 from src.agent.greedy import greedy_episode
-from src.agent.host_replay_buffer import HostReplayBuffer
+from src.agent.host_replay_buffer import BalancedReplayBuffer
 from src.agent.schedules import linear_epsilon
 from src.env.pool import NetworkPool, check_held_out, generated_names, step_limit
 
@@ -175,7 +175,7 @@ def run_episodes(cfg, pool, validation_pool, agent, buffer, out):
 
         # 2. Store, with the network's action mask so learn() can leave out missing actions.
         #    Only `done` (goal reached) counts as an ending, not running out of steps.
-        buffer.add(obs, action, reward, next_obs, done, env.action_mask)
+        buffer.add(network, obs, action, reward, next_obs, done, env.action_mask)
         obs = next_obs
         ep_reward += reward
         ep_steps += 1
@@ -242,7 +242,9 @@ def train(cfg):
         host_wise=True,
         device=cfg["device"],
     )
-    buffer = HostReplayBuffer(cfg["buffer_capacity"])
+    # One buffer per network, sampled evenly, so a network it can't solve yet doesn't crowd
+    # out the others
+    buffer = BalancedReplayBuffer(cfg["buffer_capacity"])
 
     run_dir = REPO_ROOT / "results" / cfg["run_name"]
     run_dir.mkdir(parents=True, exist_ok=True)

@@ -12,7 +12,7 @@ lr: 0.00025
 gamma: 0.9
 double_dqn: true
 
-# Replay buffer
+# Replay buffer (buffer_capacity is per network)
 batch_size: 32
 buffer_capacity: 50000
 learning_starts: 1000
