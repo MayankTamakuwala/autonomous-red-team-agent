@@ -5,6 +5,7 @@ Usage:
 
     env = make_env("tiny", seed=0)                                  # NASim built-in benchmark
     env = make_env(SCENARIO_DIR / "medium-multi-site.yml", seed=0)  # PenGym scenario file
+    env = make_env("tiny", seed=0, reward="shaped")                 # see reward_wrapper.py
 
 Nothing runs on import. Everything (path setup, simulation flags, env creation) happens
 inside make_env().
@@ -19,13 +20,21 @@ import numpy as np
 
 from src.env.layout_guard import LayoutGuard
 from src.env.memory_wrapper import MemoryWrapper
+from src.env.reward_wrapper import NOISY_PENALTY, REDUNDANT_PENALTY, RewardWrapper
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PENGYM_DIR = REPO_ROOT / "external" / "PenGym"
 SCENARIO_DIR = PENGYM_DIR / "database" / "scenarios"
 
 
-def make_env(scenario, seed=None, memory=True):
+def make_env(
+    scenario,
+    seed=None,
+    memory=True,
+    reward="default",
+    redundant_penalty=REDUNDANT_PENALTY,
+    noisy_penalty=NOISY_PENALTY,
+):
     """Create a PenGym env in NASim simulation mode.
 
     Args:
@@ -38,10 +47,17 @@ def make_env(scenario, seed=None, memory=True):
         memory: if True, wrap the env in MemoryWrapper so observations accumulate everything
             seen so far in the episode. If False, return the raw env, whose observations only
             show what the last action revealed.
+        reward: "sparse", "default" (PenGym's reward), or "shaped". See RewardWrapper. The
+            other modes need memory=True, because they compare what the agent knows before and
+            after each action.
+        redundant_penalty, noisy_penalty: the penalties of the shaped reward.
 
     Returns:
         A Gymnasium env. Observations are 1D vectors in both cases.
     """
+    if not memory and reward != "default":
+        raise ValueError(f"reward={reward!r} needs memory=True")
+
     if str(PENGYM_DIR) not in sys.path:
         sys.path.insert(0, str(PENGYM_DIR))
 
@@ -68,4 +84,6 @@ def make_env(scenario, seed=None, memory=True):
         np.random.seed(seed)
         env.action_space.seed(seed)
 
-    return MemoryWrapper(env) if memory else env
+    if not memory:
+        return env
+    return RewardWrapper(MemoryWrapper(env), reward, redundant_penalty, noisy_penalty)

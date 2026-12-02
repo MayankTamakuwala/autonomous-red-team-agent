@@ -26,5 +26,11 @@ eps_start: 1.0
 eps_end: 0.05
 eps_decay_steps: 250000
 
+# Reward: sparse, default (PenGym's), or shaped. The penalties only apply to shaped.
+# scripts/train.py --reward overrides the mode.
+reward: default
+redundant_penalty: 1
+noisy_penalty: 3
+
 # Print a progress line every N episodes
 log_every: 10

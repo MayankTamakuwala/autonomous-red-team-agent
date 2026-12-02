@@ -132,23 +132,24 @@ pytest
 - **Training charts:** total reward and steps per episode from a run's `episodes.csv`, with a
   20-episode moving average, plotted against training steps so curves from different runs line up.
 
-Train a config, then open the GUI for the run it produced. Runs are named `<config>_seed<N>`:
+Train a config, then open the GUI for the run it produced. Runs are named
+`<config>_<dqn or ddqn>_<reward>_seed<N>`:
 
 ```bash
 python scripts/train.py --config configs/tiny.yml
-python scripts/visualize.py --run tiny_seed0
+python scripts/visualize.py --run tiny_ddqn_default_seed0
 ```
 
-This reads the run's settings from `results/tiny_seed0/config.yml`, replays
-`checkpoints/tiny_seed0.pt` (or a random agent if there is no checkpoint), and charts
-`results/tiny_seed0/episodes.csv`. Other options:
+This reads the run's settings from `results/tiny_ddqn_default_seed0/config.yml`, replays
+`checkpoints/tiny_ddqn_default_seed0.pt` (or a random agent if there is no checkpoint), and charts
+`results/tiny_ddqn_default_seed0/episodes.csv`. Other options:
 
 ```bash
-python scripts/visualize.py --run tiny_seed2                  # another seed of the same config
-python scripts/visualize.py                                   # the most recently trained run
-python scripts/visualize.py --run tiny_seed0 --manual         # you choose the actions
+python scripts/visualize.py --run tiny_ddqn_default_seed2           # another seed
+python scripts/visualize.py                                         # the most recent run
+python scripts/visualize.py --run tiny_ddqn_default_seed0 --manual  # you choose the actions
 python scripts/visualize.py --scenario external/PenGym/database/scenarios/small-honeypot.yml
-python scripts/visualize.py --run tiny_seed0 --save-charts tiny.png   # charts as an image
+python scripts/visualize.py --run tiny_ddqn_default_seed0 --save-charts tiny.png  # charts as image
 ```
 
 **Manual mode** (M, or `--manual`): click a host and pick an action from its menu. Backspace undoes
@@ -158,9 +159,22 @@ takes control from the step on screen.
 **Keys:** Space play/pause · ←/→ step · Home/End jump · +/− speed · A switch between the trained and
 random agent · N new episode · G show the hidden ground truth on hover · H list all keys.
 
+**Comparing runs:** `scripts/compare_runs.py` puts the training curves of several runs on one chart
+and saves it as an image. Runs that differ only by seed are averaged into one line, with a band for
+the spread across seeds. Besides reward and steps per episode, it plots the share of actions that
+were redundant and noisy. This compares the three rewards on tiny-small and saves
+`results/comparison_tiny-small.png`:
+
+```bash
+python scripts/compare_runs.py --config tiny-small --groups ddqn_default ddqn_sparse ddqn_shaped
+```
+
 ## Reproducing Results
 
-_To be added._
+**Reward modes** (sparse, default, and shaped reward on five scenarios): the results and the
+commands to rerun them are in [doc/reward-modes.md](doc/reward-modes.md).
+
+_Other experiments: to be added._
 
 ## Code Organization
 
