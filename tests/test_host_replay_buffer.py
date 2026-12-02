@@ -1,10 +1,12 @@
 """Tests for HostReplayBuffer (src/agent/host_replay_buffer.py)."""
 
+import random
+
 import numpy as np
 import torch
 
 from src.agent.host_q_network import HostQNetwork
-from src.agent.host_replay_buffer import HostReplayBuffer
+from src.agent.host_replay_buffer import BalancedReplayBuffer, HostReplayBuffer
 from src.env.common_view import ACTION_TYPES, N_FEATURES, CommonView
 from src.env.env_setup import SCENARIO_DIR, make_env
 
@@ -64,3 +66,46 @@ def test_batch_goes_into_host_q_network():
     scores = HostQNetwork()(obs, host_mask)
     assert scores.shape == action_mask.shape == (2, 16 * len(ACTION_TYPES))
     assert scores.dtype == torch.float32
+
+
+def test_balanced_buffer_samples_networks_evenly():
+    """A network with many steps doesn't crowd out one with few: each gives about half a batch."""
+    random.seed(0)
+    buffer = BalancedReplayBuffer(capacity=2000)
+    for _ in range(1000):
+        buffer.add("big", *fake_step(3, value=1))
+    for _ in range(10):
+        buffer.add("small", *fake_step(3, value=2))
+
+    obs, *_ = buffer.sample(batch_size=1000)
+    from_small = int((obs[:, 0, 0] == 2).sum())
+    assert 400 < from_small < 600
+
+
+def test_balanced_buffer_capacity_is_per_network():
+    """Each network keeps up to `capacity` steps; len() counts all of them."""
+    random.seed(0)
+    buffer = BalancedReplayBuffer(capacity=5)
+    for _ in range(8):
+        buffer.add("a", *fake_step(3, value=1))
+    for _ in range(3):
+        buffer.add("b", *fake_step(16, value=2))
+    assert len(buffer) == 5 + 3
+
+    obs, *_, host_mask, action_mask = buffer.sample(batch_size=50)
+    assert obs.shape == (50, 16 + 1, N_FEATURES)  # padded to the largest network
+    assert host_mask.shape == (50, 16) and action_mask.shape == (50, 16 * len(ACTION_TYPES))
+
+
+def test_balanced_buffer_group_shares():
+    """One scenario among 50 generated networks still gets its group's share of each batch."""
+    random.seed(0)
+    buffer = BalancedReplayBuffer(capacity=100, group_shares={"scenario": 0.5, "generated": 0.5})
+    for _ in range(10):
+        buffer.add("tiny", *fake_step(3, value=1), group="scenario")
+    for i in range(50):
+        buffer.add(f"gen_h3_s{i}", *fake_step(3, value=2), group="generated")
+
+    obs, *_ = buffer.sample(batch_size=1000)
+    from_scenario = int((obs[:, 0, 0] == 1).sum())
+    assert 400 < from_scenario < 600  # without groups it would be about 1000 / 51
