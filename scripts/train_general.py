@@ -5,8 +5,14 @@ Usage:
     python scripts/train_general.py --config configs/general_tiny.yml   # tiny only
     python scripts/train_general.py --config configs/general_pool.yml   # the whole pool
     python scripts/train_general.py --config configs/general_pool.yml --seed 1
+    python scripts/train_general.py --config configs/general_pool.yml --reward shaped
 
-Run name: <config filename or --name>_<dqn or ddqn>_seed<N>, e.g. general_pool_ddqn_seed0.
+Run name: <config filename or --name>_<dqn or ddqn>_<reward>_seed<N>, e.g.
+general_pool_ddqn_default_seed0, the same as scripts/train.py.
+
+`reward` (sparse, default, or shaped; see src/env/reward_wrapper.py) is the reward the agent
+learns from. The `reward` columns and the test episodes always use PenGym's reward, so runs
+with different rewards compare on one scale.
 
 Unlike scripts/train.py, the agent sees every network through CommonView and uses
 HostQNetwork, so the same agent can play networks of any size. With a `pool` in the config,
@@ -47,7 +53,8 @@ from src.agent.dqn_agent import DQNAgent
 from src.agent.greedy import greedy_episode
 from src.agent.host_replay_buffer import BalancedReplayBuffer
 from src.agent.schedules import linear_epsilon
-from src.env.pool import NetworkPool, check_held_out, generated_names, step_limit
+from src.env.pool import GENERATED_NAME, NetworkPool, check_held_out, generated_names, step_limit
+from src.env.reward_wrapper import NOISY_PENALTY, REDUNDANT_PENALTY
 
 # pylint: enable=wrong-import-position
 
@@ -79,6 +86,9 @@ DEFAULTS = {
     "eval_every": 20,
     "test_max_steps": 300,
     "device": "cpu",
+    "reward": "default",
+    "redundant_penalty": REDUNDANT_PENALTY,
+    "noisy_penalty": NOISY_PENALTY,
 }
 
 EPISODE_COLUMNS = [
@@ -90,19 +100,24 @@ EPISODE_COLUMNS = [
     "epsilon",
     "mean_loss",
     "network",
+    "train_reward",
+    "redundant",
+    "noisy",
 ]
 TEST_COLUMNS = ["episode", "total_steps", "network", "steps", "reward", "goal_reached"]
 
 
-def load_config(path, seed_override=None, run_name_override=None):
+def load_config(path, seed_override=None, run_name_override=None, reward_override=None):
     """Read a YAML config, fill in missing settings from DEFAULTS, and name the run."""
     with open(path, encoding="utf-8") as f:
         cfg = {**DEFAULTS, **(yaml.safe_load(f) or {})}
     if seed_override is not None:
         cfg["seed"] = seed_override
+    if reward_override is not None:
+        cfg["reward"] = reward_override
     name = run_name_override or Path(path).stem
     algorithm = "ddqn" if cfg["double_dqn"] else "dqn"
-    cfg["run_name"] = f"{name}_{algorithm}_seed{cfg['seed']}"
+    cfg["run_name"] = f"{name}_{algorithm}_{cfg['reward']}_seed{cfg['seed']}"
     return cfg
 
 
@@ -164,6 +179,7 @@ def run_episodes(cfg, pool, validation_pool, agent, buffer, out):
     limit = min(step_limit(env, cfg["max_episode_steps"]), cfg["max_episode_steps"])
     obs, _ = env.reset(seed=cfg["seed"])
     ep_reward, ep_steps, ep_losses = 0.0, 0, []
+    ep_train_reward, ep_redundant, ep_noisy = 0.0, 0, 0
     recent_rewards = []
 
     for step in range(1, cfg["total_steps"] + 1):
@@ -171,13 +187,18 @@ def run_episodes(cfg, pool, validation_pool, agent, buffer, out):
         epsilon = linear_epsilon(step, cfg["eps_start"], cfg["eps_end"], cfg["eps_decay_steps"])
         action = agent.act(obs, epsilon, env.action_mask)
         with contextlib.redirect_stdout(out["devnull"]):
-            next_obs, reward, done, truncated, _ = env.step(action)
+            next_obs, reward, done, truncated, info = env.step(action)
 
         # 2. Store, with the network's action mask so learn() can leave out missing actions.
         #    Only `done` (goal reached) counts as an ending, not running out of steps.
-        buffer.add(network, obs, action, reward, next_obs, done, env.action_mask)
+        #    Scenario files and generated networks each get their share of every batch.
+        group = "generated" if GENERATED_NAME.fullmatch(network) else "scenario"
+        buffer.add(network, obs, action, reward, next_obs, done, env.action_mask, group=group)
         obs = next_obs
-        ep_reward += reward
+        ep_reward += info["original_reward"]  # PenGym's reward, to compare reward modes
+        ep_train_reward += reward  # the reward the agent learns from
+        ep_redundant += info["redundant"]
+        ep_noisy += info["noisy"]
         ep_steps += 1
 
         # 3. Learn from a random batch once the buffer has enough experiences
@@ -194,7 +215,19 @@ def run_episodes(cfg, pool, validation_pool, agent, buffer, out):
         # 5. Episode over: log it
         mean_loss = round(float(np.mean(ep_losses)), 4) if ep_losses else ""
         out["episodes"].writerow(
-            [episode, step, ep_steps, ep_reward, bool(done), round(epsilon, 4), mean_loss, network]
+            [
+                episode,
+                step,
+                ep_steps,
+                ep_reward,
+                bool(done),
+                round(epsilon, 4),
+                mean_loss,
+                network,
+                ep_train_reward,
+                ep_redundant,
+                ep_noisy,
+            ]
         )
         recent_rewards.append(ep_reward)
         episode += 1
@@ -224,16 +257,28 @@ def run_episodes(cfg, pool, validation_pool, agent, buffer, out):
         limit = min(step_limit(env, cfg["max_episode_steps"]), cfg["max_episode_steps"])
         obs, _ = env.reset(seed=cfg["seed"] + episode)
         ep_reward, ep_steps, ep_losses = 0.0, 0, []
+        ep_train_reward, ep_redundant, ep_noisy = 0.0, 0, 0
 
 
 def train(cfg):
     """Build everything from the config, train, and save results and the best network."""
     set_seeds(cfg["seed"])
     scenarios, generated, validation = networks_from_config(cfg)
-    pool = NetworkPool(scenarios, generated, cfg["generated_fraction"], seed=cfg["seed"])
+    reward_settings = {
+        "reward": cfg["reward"],
+        "redundant_penalty": cfg["redundant_penalty"],
+        "noisy_penalty": cfg["noisy_penalty"],
+    }
+    pool = NetworkPool(
+        scenarios,
+        generated,
+        cfg["generated_fraction"],
+        seed=cfg["seed"],
+        reward_settings=reward_settings,
+    )
     # Separate copies for testing, so a test never interrupts a training episode. This pool
     # is never picked from; it only builds and keeps the validation networks.
-    validation_pool = NetworkPool(validation, seed=cfg["seed"])
+    validation_pool = NetworkPool(validation, seed=cfg["seed"], reward_settings=reward_settings)
     agent = DQNAgent(
         hidden_size=cfg["hidden_size"],
         lr=cfg["lr"],
@@ -242,9 +287,10 @@ def train(cfg):
         host_wise=True,
         device=cfg["device"],
     )
-    # One buffer per network, sampled evenly, so a network it can't solve yet doesn't crowd
-    # out the others
-    buffer = BalancedReplayBuffer(cfg["buffer_capacity"])
+    # One buffer per network, so a network it can't solve yet doesn't crowd out the others.
+    # Batches are split between scenarios and generated networks like the episodes are.
+    shares = {"generated": cfg["generated_fraction"], "scenario": 1 - cfg["generated_fraction"]}
+    buffer = BalancedReplayBuffer(cfg["buffer_capacity"], group_shares=shares)
 
     run_dir = REPO_ROOT / "results" / cfg["run_name"]
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -288,10 +334,16 @@ def main():
         "--name",
         type=str,
         default=None,
-        help="Run name (default: the config's filename). The algorithm and seed are added.",
+        help="Run name (default: the config's filename). Algorithm, reward, and seed are added.",
+    )
+    parser.add_argument(
+        "--reward",
+        choices=["sparse", "default", "shaped"],
+        default=None,
+        help="Override the config's reward",
     )
     args = parser.parse_args()
-    train(load_config(args.config, args.seed, args.name))
+    train(load_config(args.config, args.seed, args.name, args.reward))
 
 
 if __name__ == "__main__":

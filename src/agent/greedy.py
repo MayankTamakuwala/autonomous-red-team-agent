@@ -24,7 +24,7 @@ def greedy_episode(agent, env, max_steps, seed=None):
         seed: passed to env.reset().
 
     Returns:
-        (total reward, steps taken, whether the goal was reached)
+        (total PenGym reward, steps taken, whether the goal was reached)
     """
     python_state, numpy_state = random.getstate(), np.random.get_state()
     try:
@@ -34,8 +34,9 @@ def greedy_episode(agent, env, max_steps, seed=None):
             while steps < max_steps and not done:
                 action = agent.act(obs, 0.0, env.action_mask)
                 with contextlib.redirect_stdout(devnull):  # PenGym prints a line per action
-                    obs, reward, done, truncated, _ = env.step(action)
-                total += reward
+                    obs, reward, done, truncated, info = env.step(action)
+                # PenGym's reward, whatever reward the agent learns from
+                total += info.get("original_reward", reward)
                 steps += 1
                 if truncated:
                     break

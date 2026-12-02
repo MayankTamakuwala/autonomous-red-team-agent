@@ -95,3 +95,17 @@ def test_balanced_buffer_capacity_is_per_network():
     obs, *_, host_mask, action_mask = buffer.sample(batch_size=50)
     assert obs.shape == (50, 16 + 1, N_FEATURES)  # padded to the largest network
     assert host_mask.shape == (50, 16) and action_mask.shape == (50, 16 * len(ACTION_TYPES))
+
+
+def test_balanced_buffer_group_shares():
+    """One scenario among 50 generated networks still gets its group's share of each batch."""
+    random.seed(0)
+    buffer = BalancedReplayBuffer(capacity=100, group_shares={"scenario": 0.5, "generated": 0.5})
+    for _ in range(10):
+        buffer.add("tiny", *fake_step(3, value=1), group="scenario")
+    for i in range(50):
+        buffer.add(f"gen_h3_s{i}", *fake_step(3, value=2), group="generated")
+
+    obs, *_ = buffer.sample(batch_size=1000)
+    from_scenario = int((obs[:, 0, 0] == 1).sum())
+    assert 400 < from_scenario < 600  # without groups it would be about 1000 / 51

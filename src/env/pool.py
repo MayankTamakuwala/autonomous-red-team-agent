@@ -44,12 +44,15 @@ def generated_names(hosts, seeds):
     return names
 
 
-def build_network(name):
-    """Build the CommonView env for a scenario name or a generated network name."""
+def build_network(name, **reward_settings):
+    """Build the CommonView env for a scenario name or a generated network name.
+
+    reward_settings: reward, redundant_penalty, and noisy_penalty, as in make_env.
+    """
     match = GENERATED_NAME.fullmatch(name)
     if match:
-        return make_generated_env(int(match["hosts"]), int(match["seed"]))
-    return CommonView(make_env(SCENARIO_DIR / f"{name}.yml"))
+        return make_generated_env(int(match["hosts"]), int(match["seed"]), **reward_settings)
+    return CommonView(make_env(SCENARIO_DIR / f"{name}.yml", **reward_settings))
 
 
 def step_limit(env, default):
@@ -86,8 +89,13 @@ class NetworkPool:
     states are put back after each build.
     """
 
-    def __init__(self, scenarios, generated=(), generated_fraction=0.5, seed=0):
+    # pylint: disable-next=too-many-arguments
+    def __init__(
+        self, scenarios, generated=(), generated_fraction=0.5, seed=0, reward_settings=None
+    ):
         self.scenarios = list(scenarios)
+        # The reward every network is built with (see build_network)
+        self.reward_settings = reward_settings or {}
         self.generated = list(generated)
         if not self.scenarios and not self.generated:
             raise ValueError("The pool has no networks")
@@ -105,7 +113,7 @@ class NetworkPool:
         if name not in self.cache:
             python_state, numpy_state = random.getstate(), np.random.get_state()
             try:
-                self.cache[name] = build_network(name)
+                self.cache[name] = build_network(name, **self.reward_settings)
             finally:
                 random.setstate(python_state)
                 np.random.set_state(numpy_state)

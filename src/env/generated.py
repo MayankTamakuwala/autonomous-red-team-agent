@@ -20,6 +20,7 @@ import nasim
 from src.env.common_view import EXPLOITS, OS, PRIVESCS, PROCESSES, SERVICES, CommonView
 from src.env.memory_wrapper import MemoryWrapper
 from src.env.layout_guard import LayoutGuard
+from src.env.reward_wrapper import NOISY_PENALTY, REDUNDANT_PENALTY, RewardWrapper
 
 # Generator settings that match our scenario files: the shared counts, two sensitive hosts
 # worth 100 each, and no reward for ordinary hosts or for discovering hosts.
@@ -75,15 +76,26 @@ def generated_aliases(scenario):
     return aliases
 
 
-def make_generated_env(n_hosts, seed, **overrides):
+# pylint: disable-next=too-many-arguments
+def make_generated_env(
+    n_hosts,
+    seed,
+    reward="default",
+    redundant_penalty=REDUNDANT_PENALTY,
+    noisy_penalty=NOISY_PENALTY,
+    **overrides,
+):
     """Generate a network with n_hosts hosts and wrap it like make_env + CommonView.
 
     seed: decides the network's layout, so the same (n_hosts, seed) always gives the same
         network.
+    reward, redundant_penalty, noisy_penalty: the reward the agent learns from, as in make_env.
     overrides: any other ScenarioGenerator.generate setting, to change GENERATOR_SETTINGS.
     """
     settings = {**GENERATOR_SETTINGS, **overrides}
     env = nasim.generate(n_hosts, len(SERVICES), flat_obs=False, seed=seed, **settings)
+    memory = MemoryWrapper(LayoutGuard(env))
     return CommonView(
-        MemoryWrapper(LayoutGuard(env)), aliases=generated_aliases(env.unwrapped.scenario)
+        RewardWrapper(memory, reward, redundant_penalty, noisy_penalty),
+        aliases=generated_aliases(env.unwrapped.scenario),
     )

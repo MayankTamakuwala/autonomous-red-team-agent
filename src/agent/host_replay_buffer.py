@@ -182,35 +182,53 @@ class BalancedReplayBuffer:
 
     When one agent trains on many networks, a network it can't solve yet produces long,
     failed episodes. In one shared buffer those steps would crowd out the steps from the
-    networks it has already learned. Here every network keeps its own steps, and each batch
-    takes about the same number of steps from every network.
+    networks it has already learned. Here every network keeps its own steps.
+
+    Networks can also be put in groups (for example our few scenario files and the many
+    generated networks) with a share of each batch for every group. Without that, 5 scenarios
+    among 200 generated networks would get only 5/205 of each batch.
     """
 
-    def __init__(self, capacity):
+    def __init__(self, capacity, group_shares=None):
         # How many experiences each network keeps
         self.capacity = capacity
-        self.buffers = {}
+        # Share of each batch for every group, e.g. {"scenario": 0.5, "generated": 0.5}.
+        # None: every group gets the same share.
+        self.group_shares = group_shares
+        # group -> network name -> that network's buffer
+        self.groups = {}
 
-    def add(self, network, obs, action, reward, next_obs, done, action_mask):
+    # pylint: disable-next=too-many-arguments
+    def add(self, network, obs, action, reward, next_obs, done, action_mask, group="all"):
         """Remember one experience in the buffer of the network it came from.
 
         network: the network's name in the pool, e.g. "tiny" or "gen_h8_s3".
+        group: which group the network belongs to (see group_shares).
         """
-        if network not in self.buffers:
-            self.buffers[network] = HostReplayBuffer(self.capacity)
-        self.buffers[network].add(obs, action, reward, next_obs, done, action_mask)
+        networks = self.groups.setdefault(group, {})
+        if network not in networks:
+            networks[network] = HostReplayBuffer(self.capacity)
+        networks[network].add(obs, action, reward, next_obs, done, action_mask)
 
     def sample(self, batch_size):
-        """Pick experiences spread evenly over the networks and prepare them for training.
+        """Pick experiences spread over the groups and networks, and prepare them for training.
 
+        For each spot in the batch: pick a group (by its share), then a network in that group
+        (every network equally likely), then a random experience from that network.
         Returns the same seven tensors as HostReplayBuffer.sample().
         """
-        # For each spot in the batch, pick a network (every network equally likely),
-        # then a random experience from that network
-        networks = list(self.buffers.values())
-        batch = [random.choice(random.choice(networks).buffer) for _ in range(batch_size)]
+        names = list(self.groups)
+        if self.group_shares is None:
+            shares = [1.0] * len(names)
+        else:
+            shares = [self.group_shares.get(name, 0.0) for name in names]
+        picked = random.choices(names, weights=shares, k=batch_size)
+        batch = [
+            random.choice(random.choice(list(self.groups[group].values())).buffer)
+            for group in picked
+        ]
         return make_batch(batch)
 
     def __len__(self):
         """Return how many experiences are stored across all networks."""
-        return sum(len(buffer) for buffer in self.buffers.values())
+        return sum(len(buffer) for networks in self.groups.values() for buffer in networks.values())
