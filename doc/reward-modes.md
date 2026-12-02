@@ -20,8 +20,11 @@ scenarios), minus the cost of every action (1 for scans, up to 3 for some exploi
 - **Noisy:** a failed exploit (for any reason: target not reachable, firewall blocked, no
   foothold, or target not vulnerable), or a failed privilege escalation on a host where the agent
   already has a shell. A privilege escalation on a host without a shell is a wasted turn, not an
-  attack, so it only counts as redundant. Failed scans are not noisy: they only fail on hosts the
-  agent hasn't discovered.
+  attack, so it only counts as redundant. Failed scans are not noisy either: a scan is
+  reconnaissance, not an attack. A scan fails when the target isn't discovered or reachable yet,
+  when no compromised host can reach the target's subnet, or, for a subnet scan, when the agent
+  has no shell on the host it scans from. That is also a wasted turn, so it only counts as
+  redundant.
 
 `shaped` gives at most one penalty per action: `noisy_penalty` (3) if the action is noisy,
 otherwise `redundant_penalty` (1) if it is redundant. A failed action reveals nothing, so every

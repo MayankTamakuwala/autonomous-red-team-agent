@@ -35,7 +35,10 @@ class RewardWrapper(gym.Wrapper):
         blocked, no foothold, or target not vulnerable), or a failed privilege escalation on a
         host where the agent already has a shell. A privilege escalation on a host without a
         shell is a wasted turn, not an attack, so it only counts as redundant. Failed scans are
-        not noisy: they only fail on hosts the agent hasn't discovered.
+        not noisy either: a scan is reconnaissance, not an attack. A scan fails when the target
+        isn't discovered or reachable yet, when no compromised host can reach the target's
+        subnet, or, for a subnet scan, when the agent has no shell on the host it scans from.
+        That is also a wasted turn, so it only counts as redundant.
 
     Shaped gives at most one penalty per action: noisy_penalty if it is noisy, otherwise
     redundant_penalty if it is redundant. A failed action reveals nothing (NASim returns an empty
@@ -83,7 +86,11 @@ class RewardWrapper(gym.Wrapper):
     def mode_reward(self, original, info):
         """This step's reward in the wrapper's mode, given PenGym's reward and the step's info."""
         if self.mode == "sparse":
-            # PenGym's reward is value - cost, so the value alone drops the per-action cost
+            # PenGym's reward is value - cost, so the value alone drops the per-action cost.
+            # Assumes host_discovery_value is 0, as in all our scenarios and the #33 networks:
+            # NASim also puts a subnet scan's discovery reward in info["value"], so with a
+            # non-zero value sparse would reward finding hosts too. NASim's generator defaults
+            # it to 1.
             return float(info["value"])
         if self.mode == "shaped":
             if info["noisy"]:
