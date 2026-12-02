@@ -6,6 +6,9 @@ from pathlib import Path
 
 import numpy as np
 
+# The columns read_log converts to numbers or booleans
+READ_COLUMNS = ("episode", "total_steps", "steps", "reward", "goal_reached", "redundant", "noisy")
+
 
 @dataclass(frozen=True)
 class TrainingLog:  # pylint: disable=too-many-instance-attributes
@@ -37,6 +40,9 @@ def read_log(path):
         reader = csv.DictReader(f)
         rows = list(reader)
         columns = reader.fieldnames or []
+    # train.py writes the file in chunks, so a run that is still training can end mid-row
+    if rows and is_cut_off(rows[-1]):
+        rows.pop()
 
     def ints(column):
         return np.array([int(r[column]) for r in rows], dtype=int)
@@ -54,6 +60,13 @@ def read_log(path):
         redundant=optional_ints("redundant"),
         noisy=optional_ints("noisy"),
     )
+
+
+def is_cut_off(row):
+    """Whether a row was cut off while being written: it has fewer values than the header
+    (csv fills the missing ones with None), or a column read_log converts is empty. An empty
+    value alone isn't enough: mean_loss is empty in complete rows until learning starts."""
+    return None in row.values() or any(row.get(column) == "" for column in READ_COLUMNS)
 
 
 def moving_average(values, window):

@@ -3,6 +3,7 @@
 import csv
 
 import numpy as np
+import pytest
 
 from scripts.train import CSV_COLUMNS
 from src.viz.charts import figure_pixels, save_training_figure, training_figure
@@ -56,6 +57,24 @@ def test_read_log_with_action_counts(tmp_path):
     log = read_log(write_log(tmp_path / "run" / "episodes.csv", actions=True))
     np.testing.assert_array_equal(log.redundant, log.steps // 2)
     np.testing.assert_array_equal(log.noisy, log.steps // 5)
+
+
+@pytest.mark.parametrize(
+    "actions, cut",
+    [
+        (True, "30,2000,6,194,188,"),  # empty redundant: int('') before the fix
+        (True, "30,2000,6,194,188,3,1,Fal"),  # goal_reached cut short, later columns missing
+        (False, "30,20"),  # an old log cut early: int(None) before the fix
+    ],
+)
+def test_read_log_drops_a_last_row_cut_off_mid_write(tmp_path, actions, cut):
+    """A run that is still training can end with a half-written row. That row is left out;
+    complete rows stay, even with an empty mean_loss (write_log leaves it empty)."""
+    path = write_log(tmp_path / "run" / "episodes.csv", actions=actions)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(cut)
+    log = read_log(path)
+    assert len(log) == 30 and log.episode[-1] == 29
 
 
 def test_moving_average():

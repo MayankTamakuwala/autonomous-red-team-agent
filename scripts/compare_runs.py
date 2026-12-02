@@ -17,7 +17,9 @@ same algorithm, the label is just the reward ("shaped") and the algorithm goes i
 
 Each RUN argument is RUN or RUN=LABEL. RUN is a folder name in results/, or a path to a run
 folder or to its episodes.csv. Without a label, the run's name is used. Runs that share a label
-are averaged into one curve, with a band of one standard deviation across them.
+are averaged into one curve, with a band of one standard deviation across them. To add a run
+to a --config group, give it the group's label as the legend shows it, e.g.
+my_run="Double DQN, default" (my_run=ddqn_default makes a separate group).
 """
 
 import argparse
@@ -31,7 +33,7 @@ RESULTS_DIR = REPO_ROOT / "results"
 sys.path.insert(0, str(REPO_ROOT))
 
 # pylint: disable=wrong-import-position
-from src.viz.compare import save_comparison_figure
+from src.viz.compare import drop_empty_runs, save_comparison_figure
 from src.viz.training_log import read_log
 
 # pylint: enable=wrong-import-position
@@ -170,6 +172,9 @@ def main():
     for run, label in labeled_runs:
         log = read_log(episodes_csv(run))
         labeled_logs.append((label or log.run_name, log))
+    labeled_logs = drop_empty_runs(labeled_logs)
+    if not labeled_logs:
+        sys.exit("None of these runs has logged an episode yet")
 
     default_name = f"comparison_{Path(args.config).stem}" if args.config else "comparison"
     out = Path(args.out or RESULTS_DIR / f"{default_name}.png")

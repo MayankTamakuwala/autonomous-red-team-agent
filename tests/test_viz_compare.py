@@ -1,6 +1,7 @@
 """Tests for overlaying several runs' training curves (src/viz/compare.py, compare_runs.py)."""
 
 import csv
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -134,11 +135,47 @@ def test_share_counts_the_actions_in_the_last_span_steps(tmp_path):
     )
 
 
-def test_share_span_is_4_percent_of_the_longest_run():
+def test_share_span_is_4_percent_of_the_run():
     """2,000 steps for a run that ended at step 49,995; 20,000 for one near 500,000."""
-    assert share_span([SimpleNamespace(total_steps=np.array([300, 49_995]))]) == 2_000
-    runs = [SimpleNamespace(total_steps=np.array([n])) for n in (49_995, 499_990)]
-    assert share_span(runs) == 20_000
+    assert share_span(SimpleNamespace(total_steps=np.array([300, 49_995]))) == 2_000
+    assert share_span(SimpleNamespace(total_steps=np.array([499_990]))) == 20_000
+
+
+def alternating_log(path, n):
+    """A log of 10-step episodes that alternate between 0 and 10 redundant actions."""
+    rows = [
+        {
+            "episode": i,
+            "total_steps": (i + 1) * 10,
+            "steps": 10,
+            "reward": 0,
+            "goal_reached": True,
+            "redundant": 10 * (i % 2),
+            "noisy": 0,
+        }
+        for i in range(n)
+    ]
+    return log_from_rows(path, rows)
+
+
+def test_each_run_uses_its_own_share_window(tmp_path):
+    """A short run's redundant/noisy window is 4% of its own steps, not of the longest run's,
+    which would smooth it over a large part of its length. The panel titles say so."""
+    short = alternating_log(tmp_path / "short" / "episodes.csv", n=20)
+    long_ = alternating_log(tmp_path / "long" / "episodes.csv", n=200)
+    fig = comparison_figure([("short", short), ("long", long_)], size=(8, 5), dpi=50)
+    redundant_ax = panels(fig)[2]
+    # 4% of the short run's 200 steps is 8, less than an episode, so each point is one episode.
+    # With the long run's window (80 steps) the points would average 8 episodes, about 50%.
+    np.testing.assert_allclose(redundant_ax.get_lines()[0].get_ydata(), [0, 100] * 10)
+    assert "in the last 4% of each run's steps" in redundant_ax.get_title(loc="left")
+
+
+def test_runs_of_one_length_show_the_window_in_steps(tmp_path):
+    """When every run has the same window, the titles give it in steps."""
+    logs = [alternating_log(tmp_path / f"s{i}" / "episodes.csv", n=200) for i in range(2)]
+    fig = comparison_figure([("a", logs[0]), ("b", logs[1])], size=(8, 5), dpi=50)
+    assert "in the last 80 steps" in panels(fig)[3].get_title(loc="left")
 
 
 def test_comparison_figure_has_two_panels_for_old_logs(tmp_path):
@@ -182,6 +219,33 @@ def test_groups_without_action_counts_are_left_off_those_panels(tmp_path):
     for ax in (redundant_ax, noisy_ax):
         assert len(ax.get_lines()) == 1
         assert ax.get_title(loc="left").endswith("not logged for old")
+
+
+def test_runs_with_no_episodes_are_left_out(tmp_path):
+    """A run that has just started has only the header row: it is left out with a warning,
+    and the other runs are drawn as usual."""
+    (full,) = make_logs(tmp_path, ["full"], actions=True)
+    (empty,) = make_logs(tmp_path, ["empty"], n=0, actions=True)
+    with pytest.warns(UserWarning, match="Leaving out empty"):
+        fig = comparison_figure([("default", full), ("sparse", empty)], size=(8, 5), dpi=50)
+    assert legend_labels(fig) == ["default"]
+    assert all(len(ax.get_lines()) == 1 for ax in panels(fig))
+
+
+def test_comparison_figure_needs_a_run_with_episodes(tmp_path):
+    """With no episodes in any run there is nothing to draw."""
+    (empty,) = make_logs(tmp_path, ["empty"], n=0)
+    with pytest.warns(UserWarning), pytest.raises(ValueError, match="logged an episode"):
+        comparison_figure([("default", empty)])
+
+
+def test_share_panels_label_ticks_below_1_percent(tmp_path):
+    """A share under 1% gets ticks like 0.1%, not a lone 0%."""
+    log = constant_log(tmp_path / "run" / "episodes.csv", reward=100, steps=500)
+    log = replace(log, redundant=np.full(len(log), 2), noisy=np.ones(len(log), dtype=int))
+    fig = comparison_figure([("shaped", log)], size=(8, 5), dpi=50)
+    fig.canvas.draw()
+    assert "0.1%" in [label.get_text() for label in panels(fig)[3].get_yticklabels()]
 
 
 def test_parse_run():
