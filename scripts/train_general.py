@@ -53,6 +53,7 @@ from src.agent.dqn_agent import DQNAgent
 from src.agent.greedy import greedy_episode
 from src.agent.host_replay_buffer import BalancedReplayBuffer
 from src.agent.schedules import linear_epsilon
+from src.env.common_view import n_features
 from src.env.pool import GENERATED_NAME, NetworkPool, check_held_out, generated_names, step_limit
 from src.env.reward_wrapper import NOISY_PENALTY, REDUNDANT_PENALTY
 
@@ -89,6 +90,8 @@ DEFAULTS = {
     "reward": "default",
     "redundant_penalty": REDUNDANT_PENALTY,
     "noisy_penalty": NOISY_PENALTY,
+    # Add the actions already tried on each host to the observation (see CommonView)
+    "track_tried": False,
 }
 
 EPISODE_COLUMNS = [
@@ -275,16 +278,23 @@ def train(cfg):
         cfg["generated_fraction"],
         seed=cfg["seed"],
         reward_settings=reward_settings,
+        track_tried=cfg["track_tried"],
     )
     # Separate copies for testing, so a test never interrupts a training episode. This pool
     # is never picked from; it only builds and keeps the validation networks.
-    validation_pool = NetworkPool(validation, seed=cfg["seed"], reward_settings=reward_settings)
+    validation_pool = NetworkPool(
+        validation,
+        seed=cfg["seed"],
+        reward_settings=reward_settings,
+        track_tried=cfg["track_tried"],
+    )
     agent = DQNAgent(
         hidden_size=cfg["hidden_size"],
         lr=cfg["lr"],
         gamma=cfg["gamma"],
         double=cfg["double_dqn"],
         host_wise=True,
+        n_features=n_features(cfg["track_tried"]),
         device=cfg["device"],
     )
     # One buffer per network, so a network it can't solve yet doesn't crowd out the others.

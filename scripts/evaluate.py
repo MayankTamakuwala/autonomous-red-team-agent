@@ -6,6 +6,12 @@ Usage:
     python scripts/evaluate.py --config configs/small-linear.yml --seeds 0,1,2 --episodes 20
     python scripts/evaluate.py --config configs/tiny.yml --name test      # test_ddqn_default_*
 
+    # Host-wise runs from scripts/train_general.py (found by the `pool` in the config):
+    python scripts/evaluate.py --config configs/general_small_pool.yml --reward shaped --seeds 0,1,2
+    python scripts/evaluate.py --config configs/general_small_pool.yml --reward shaped \
+        --networks held-out --episodes 1
+    python scripts/evaluate.py --config configs/general_small_pool.yml --networks tiny,gen_h7_s1
+
 Runs are found by the name scripts/train.py gave them: <config filename or --name>_<dqn or
 ddqn>_<reward mode>_seed<N>, where dqn or ddqn comes from the config's double_dqn setting and
 the reward mode from --reward or the config's reward setting.
@@ -21,6 +27,16 @@ Reads, for each seed N:
 
 Writes:
     results/eval/<name>_<dqn or ddqn>_<reward mode>.csv    one row per seed
+
+Host-wise runs (trained by scripts/train_general.py; their config has a `pool`) are played on
+several networks instead of one, through CommonView, with track_tried if they were trained with
+it. --networks picks them: "validation" (default: the run's validation networks), "held-out"
+(the run's held_out scenarios and generated seeds, never trained on), or a comma-separated list
+of network names. Each episode uses PenGym's reward and stops at the network's step limit or
+the run's test_max_steps. A greedy agent whose best actions are almost tied can choose differently
+with a different number of CPU threads (the sums are done in a different order), so --threads
+(default 1) is fixed to make results repeatable. Writes, instead:
+    results/eval/<name>_<dqn or ddqn>_<reward mode>_<networks>.csv    one row per seed and network
 """
 
 import argparse
@@ -31,6 +47,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import torch
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -38,9 +55,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 # pylint: disable=wrong-import-position
+from scripts import train_general
 from scripts.train import load_config
 from src.agent.dqn_agent import DQNAgent
+from src.agent.greedy import greedy_episode
+from src.env.common_view import n_features
 from src.env.env_setup import make_env
+from src.env.pool import build_network, generated_names, step_limit
 from src.env.reward_wrapper import MODES
 
 # pylint: enable=wrong-import-position
@@ -134,6 +155,104 @@ def evaluate_run(run_name, n_episodes, threshold):
     }
 
 
+def is_host_wise(config_path):
+    """True if the config is for scripts/train_general.py (it has a `pool`)."""
+    with open(config_path, encoding="utf-8") as f:
+        return "pool" in (yaml.safe_load(f) or {})
+
+
+def held_out_networks(cfg):
+    """Names of the networks a host-wise run's config holds out: its held_out scenarios, then
+    one generated network per held-out seed (host counts from the pool's `generated.hosts`)."""
+    held_out = cfg.get("held_out") or {}
+    names = list(held_out.get("scenarios", []))
+    seeds = held_out.get("generated_seeds")
+    if seeds:
+        hosts = ((cfg.get("pool") or {}).get("generated") or {}).get("hosts", (3, 12))
+        names += generated_names(hosts, seeds)
+    return names
+
+
+def networks_for(cfg, which):
+    """The networks to play: "validation", "held-out", or a comma-separated list of names."""
+    if which == "validation":
+        return train_general.networks_from_config({**train_general.DEFAULTS, **cfg})[2]
+    if which == "held-out":
+        return held_out_networks(cfg)
+    return [name.strip() for name in which.split(",") if name.strip()]
+
+
+def load_host_wise_agent(cfg, checkpoint):
+    """A host-wise DQNAgent with a run's saved weights, sized for its track_tried setting."""
+    agent = DQNAgent(
+        hidden_size=cfg["hidden_size"],
+        double=cfg.get("double_dqn", True),
+        host_wise=True,
+        n_features=n_features(cfg.get("track_tried", False)),
+        device="cpu",
+    )
+    agent.load(checkpoint)
+    return agent
+
+
+def evaluate_host_wise_run(run_name, networks, n_episodes):
+    """Play n_episodes greedy episodes of a host-wise run on each network.
+
+    Returns one dict per network: the run, seed, network, mean reward, mean steps, goal rate.
+    """
+    with open(REPO_ROOT / "results" / run_name / "config.yml", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    agent = load_host_wise_agent(cfg, REPO_ROOT / "checkpoints" / f"{run_name}.pt")
+    rows = []
+    for name in networks:
+        # PenGym's reward: greedy_episode adds up info["original_reward"] anyway
+        env = build_network(name, track_tried=cfg.get("track_tried", False))
+        limit = min(step_limit(env, cfg["max_episode_steps"]), cfg["test_max_steps"])
+        episodes = [
+            greedy_episode(agent, env, limit, seed=EVAL_SEED_START + i) for i in range(n_episodes)
+        ]
+        rewards, steps, goals = zip(*episodes)
+        rows.append(
+            {
+                "run": run_name,
+                "seed": cfg["seed"],
+                "network": name,
+                "episodes": n_episodes,
+                "reward": float(np.mean(rewards)),
+                "steps": float(np.mean(steps)),
+                "goal_rate": float(np.mean(goals)),
+            }
+        )
+    return rows
+
+
+def print_host_wise_table(rows):
+    """Print the goal rate per network and seed, then each seed's share of networks solved."""
+    runs = list(dict.fromkeys(row["run"] for row in rows))
+    seeds = {row["run"]: row["seed"] for row in rows}
+    networks = list(dict.fromkeys(row["network"] for row in rows))
+    rate = {(row["run"], row["network"]): row["goal_rate"] for row in rows}
+    print(f"{'network':<22}" + "".join(f"{'seed ' + str(seeds[run]):>9}" for run in runs))
+    for name in networks:
+        print(f"{name:<22}" + "".join(f"{rate[(run, name)]:>9.0%}" for run in runs))
+    shares = [np.mean([rate[(run, name)] for name in networks]) for run in runs]
+    print(f"{'all networks':<22}" + "".join(f"{share:>9.0%}" for share in shares))
+    print(
+        f"\nGoal rate over {len(networks)} networks, across {len(runs)} seeds: "
+        f"{mean_std(shares, '{:.0%}')}"
+    )
+
+
+def save_rows(rows, out):
+    """Write rows (dicts with the same keys) to a csv file."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"\nSaved to {out}")
+
+
 def mean_std(values, fmt, missing_word="never"):
     """Mean and standard deviation of the values, formatted with fmt.
 
@@ -208,11 +327,22 @@ def main():
         default=170,
         help="20-episode mean training reward that counts as learned (for 'learned at step')",
     )
+    parser.add_argument(
+        "--networks",
+        default="validation",
+        help="Host-wise runs only: validation, held-out, or comma-separated network names",
+    )
+    parser.add_argument(
+        "--threads", type=int, default=1, help="CPU threads for PyTorch (fixed for repeatability)"
+    )
     args = parser.parse_args()
+    torch.set_num_threads(args.threads)
 
     seeds = [int(s) for s in args.seeds.split(",")]
-    # The same names scripts/train.py gave the runs
-    runs = [load_config(args.config, seed, args.name, args.reward)["run_name"] for seed in seeds]
+    host_wise = is_host_wise(args.config)
+    # The same names scripts/train.py or scripts/train_general.py gave the runs
+    loader = train_general.load_config if host_wise else load_config
+    runs = [loader(args.config, seed, args.name, args.reward)["run_name"] for seed in seeds]
     missing = [
         run
         for run in runs
@@ -223,22 +353,25 @@ def main():
         flags = (f" --name {args.name}" if args.name else "") + (
             f" --reward {args.reward}" if args.reward else ""
         )
+        script = "train_general.py" if host_wise else "train.py"
         sys.exit(
             f"Not trained yet: {', '.join(missing)}. Train each one first:\n"
-            f"    python scripts/train.py --config {args.config} --seed <N>{flags}"
+            f"    python scripts/{script} --config {args.config} --seed <N>{flags}"
         )
+
+    group = runs[0].rsplit("_seed", 1)[0]  # e.g. small-linear_ddqn_shaped
+    if host_wise:
+        with open(REPO_ROOT / "results" / runs[0] / "config.yml", encoding="utf-8") as f:
+            networks = networks_for(yaml.safe_load(f), args.networks)
+        rows = [row for run in runs for row in evaluate_host_wise_run(run, networks, args.episodes)]
+        print_host_wise_table(rows)
+        label = args.networks if args.networks in ("validation", "held-out") else "custom"
+        save_rows(rows, REPO_ROOT / "results" / "eval" / f"{group}_{label}.csv")
+        return
 
     rows = [evaluate_run(run, args.episodes, args.threshold) for run in runs]
     print_table(rows)
-
-    group = runs[0].rsplit("_seed", 1)[0]  # e.g. small-linear_ddqn_shaped
-    out = REPO_ROOT / "results" / "eval" / f"{group}.csv"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    print(f"\nSaved to {out}")
+    save_rows(rows, REPO_ROOT / "results" / "eval" / f"{group}.csv")
 
 
 if __name__ == "__main__":

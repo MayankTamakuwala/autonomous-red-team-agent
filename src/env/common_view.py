@@ -37,7 +37,12 @@ N_FEATURES = N_STATUS + len(OS) + len(SERVICES) + len(PROCESSES)
 N_RESULT = 4
 
 
-class CommonView(gym.Wrapper):
+def n_features(track_tried=False):
+    """Numbers per host: N_FEATURES, plus one per action type with track_tried (see CommonView)."""
+    return N_FEATURES + (len(ACTION_TYPES) if track_tried else 0)
+
+
+class CommonView(gym.Wrapper):  # pylint: disable=too-many-instance-attributes
     """Gives any network the same 15 numbers per host and the same 12 actions per host.
 
     Wraps a MemoryWrapper.
@@ -45,11 +50,19 @@ class CommonView(gym.Wrapper):
     Observation: one row per host, then a last row with the last action's result.
     Action: host * 12 + action type. Only actions where `action_mask` is True exist in
     this network.
+
+    track_tried: if True, each host row gets 12 more numbers, one per action type: 1 if that
+    action was already taken on that host this episode, else 0. Without them, an action that
+    reveals nothing leaves the observation unchanged, so two hosts that look the same (e.g. two
+    compromised http hosts, one already subnet-scanned and one not) get the same scores, and a
+    greedy agent can repeat the same useless action forever. Off by default, so existing
+    checkpoints keep working.
     """
 
-    def __init__(self, env, aliases=None):
+    def __init__(self, env, aliases=None, track_tried=False):
         super().__init__(env)
         aliases = aliases or {}
+        self.track_tried = track_tried
         scenario = env.unwrapped.scenario
         self.hosts = list(scenario.address_space)
 
@@ -94,8 +107,13 @@ class CommonView(gym.Wrapper):
         # The new sizes
         self.action_space = gym.spaces.Discrete(self.action_table.size)
         self.observation_space = gym.spaces.Box(
-            low=0.0, high=np.inf, shape=(len(self.hosts) + 1, N_FEATURES), dtype=np.float32
+            low=0.0,
+            high=np.inf,
+            shape=(len(self.hosts) + 1, n_features(track_tried)),
+            dtype=np.float32,
         )
+        # Which action types were taken on each host this episode (used with track_tried)
+        self.tried = np.zeros((len(self.hosts), len(ACTION_TYPES)), dtype=np.float32)
 
     def common_obs(self):
         """Copy what the agent knows into the common view."""
@@ -103,10 +121,13 @@ class CommonView(gym.Wrapper):
         obs = np.zeros(self.observation_space.shape, dtype=np.float32)
         obs[:-1, self.copy_to] = grid[:-1, self.copy_from]  # hosts
         obs[-1, :N_RESULT] = grid[-1, :N_RESULT]  # last action's result
+        if self.track_tried:
+            obs[:-1, N_FEATURES:] = self.tried
         return obs
 
     def reset(self, **kwargs):
         _, info = self.env.reset(**kwargs)
+        self.tried[:] = 0
         return self.common_obs(), info
 
     def step(self, action):
@@ -116,4 +137,6 @@ class CommonView(gym.Wrapper):
             host, kind = divmod(int(action), len(ACTION_TYPES))
             raise ValueError(f"This network has no {ACTION_TYPES[kind]} on {self.hosts[host]}")
         _, reward, done, truncated, info = self.env.step(env_action)
+        host, kind = divmod(int(action), len(ACTION_TYPES))
+        self.tried[host, kind] = 1.0
         return self.common_obs(), reward, done, truncated, info

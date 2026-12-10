@@ -5,7 +5,7 @@ import random
 import numpy as np
 import pytest
 
-from src.env.common_view import N_FEATURES
+from src.env.common_view import N_FEATURES, n_features
 from src.env.pool import (
     GENERATED_NAME,
     NetworkPool,
@@ -68,3 +68,11 @@ def test_check_held_out_rejects_overlap():
         check_held_out(["tiny", "medium-multi-site"], None, ["medium-multi-site"], None)
     with pytest.raises(ValueError):
         check_held_out([], (0, 199), [], (150, 250))
+
+
+def test_pool_passes_track_tried_to_every_network():
+    """track_tried reaches scenario files and generated networks alike."""
+    pool = NetworkPool(["tiny"], ["gen_h3_s0"], track_tried=True)
+    for name in pool.names:
+        obs, _ = pool.get(name).reset(seed=0)
+        assert obs.shape[1] == n_features(True)

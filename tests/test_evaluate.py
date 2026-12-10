@@ -4,8 +4,17 @@ import csv
 
 import pytest
 
-from scripts.evaluate import learned_at_step, play_episode, training_noise
+from scripts import evaluate, train_general
+from scripts.evaluate import (
+    held_out_networks,
+    is_host_wise,
+    learned_at_step,
+    networks_for,
+    play_episode,
+    training_noise,
+)
 from src.agent.dqn_agent import DQNAgent
+from src.env.pool import generated_names
 
 
 def write_log(path, rewards):
@@ -56,3 +65,59 @@ def test_play_episode(tiny_env):
     assert isinstance(goal, bool)
     assert 0.0 <= redundant_ratio <= 1.0
     assert 0.0 <= noisy_ratio <= 1.0
+
+
+def test_held_out_networks():
+    """Held-out scenarios first, then one generated network per held-out seed."""
+    cfg = {
+        "pool": {"scenarios": ["tiny"], "generated": {"hosts": [3, 12], "seeds": [0, 19]}},
+        "held_out": {"scenarios": ["medium-multi-site"], "generated_seeds": [1000, 1002]},
+    }
+    names = held_out_networks(cfg)
+    assert names[0] == "medium-multi-site"
+    assert names[1:] == generated_names((3, 12), (1000, 1002))
+    assert held_out_networks({"pool": {"scenarios": ["tiny"]}, "held_out": None}) == []
+
+
+def test_networks_for():
+    """validation = the pool's scenarios plus its first validation_generated generated networks."""
+    cfg = {
+        "pool": {"scenarios": ["tiny"], "generated": {"hosts": [3, 12], "seeds": [0, 9]}},
+        "validation_generated": 2,
+    }
+    assert networks_for(cfg, "validation") == ["tiny"] + generated_names((3, 12), (0, 1))
+    assert networks_for(cfg, "tiny, small-linear") == ["tiny", "small-linear"]
+
+
+def test_is_host_wise(tmp_path):
+    """A config with a `pool` is for train_general.py; one without is for train.py."""
+    general, single = tmp_path / "general.yml", tmp_path / "single.yml"
+    general.write_text("pool:\n  scenarios: [tiny]\n", encoding="utf-8")
+    single.write_text("scenario: tiny\n", encoding="utf-8")
+    assert is_host_wise(general)
+    assert not is_host_wise(single)
+
+
+@pytest.mark.parametrize("track_tried", [False, True])
+def test_evaluate_host_wise_run(tmp_path, monkeypatch, track_tried):
+    """A host-wise checkpoint, with or without track_tried, loads and plays greedy episodes."""
+    monkeypatch.setattr(train_general, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(evaluate, "REPO_ROOT", tmp_path)
+    cfg = {
+        **train_general.DEFAULTS,
+        "track_tried": track_tried,
+        "hidden_size": 16,
+        "total_steps": 200,
+        "learning_starts": 50,
+        "eval_every": 2,
+        "test_max_steps": 10,
+        "max_episode_steps": 30,
+        "run_name": "smoke",
+    }
+    train_general.train(cfg)
+    rows = evaluate.evaluate_host_wise_run("smoke", ["tiny"], n_episodes=2)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["network"] == "tiny" and row["episodes"] == 2
+    assert 1 <= row["steps"] <= 10
+    assert 0.0 <= row["goal_rate"] <= 1.0
