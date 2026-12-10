@@ -21,9 +21,10 @@ each episode is played on a network picked from it (see src/env/pool.py). Networ
 
 The checkpoint is picked by test episodes with epsilon = 0 (no random moves): every eval_every
 episodes, one on each validation network (the pool's scenarios plus its first
-validation_generated generated networks), played on separate copies of them. The checkpoint is
-saved when the mean test reward is a new best. Training episodes include random moves, which
-can hide an agent that loops.
+validation_generated generated networks, or the generated networks from the optional
+`validation_seeds: [first, last]`, which must not overlap the training or held-out seeds),
+played on separate copies of them. The checkpoint is saved when the mean test reward is a new
+best. Training episodes include random moves, which can hide an agent that loops.
 
 Writes:
     results/<run_name>/episodes.csv   one row per training episode, with the network it used
@@ -135,7 +136,10 @@ def networks_from_config(cfg):
     """The training scenarios, generated networks, and validation networks the config asks for.
 
     Without a `pool`, the pool is just the config's `scenario`. Raises ValueError if a held-out
-    network is also in the pool.
+    network is also in the pool. Validation is the pool's scenarios plus either the first
+    validation_generated training networks or, if the config sets `validation_seeds:
+    [first, last]`, one generated network per seed in that range (never trained on; must not
+    overlap the training or held-out seeds).
     """
     pool = cfg["pool"] or {"scenarios": [Path(cfg["scenario"]).stem]}
     scenarios = list(pool.get("scenarios", []))
@@ -150,8 +154,31 @@ def networks_from_config(cfg):
         held_out.get("generated_seeds"),
     )
 
-    validation = scenarios + generated[: cfg["validation_generated"]]
+    validation_seeds = cfg.get("validation_seeds")
+    if validation_seeds:
+        validation = scenarios + separate_validation(
+            validation_seeds, generated_cfg, held_out.get("generated_seeds")
+        )
+    else:
+        validation = scenarios + generated[: cfg["validation_generated"]]
     return scenarios, generated, validation
+
+
+def separate_validation(validation_seeds, generated_cfg, held_out_seeds):
+    """Generated validation networks from their own seeds, (first, last) both included.
+
+    Host counts come from the pool's `generated.hosts`. Raises ValueError if the pool has no
+    generated networks, or if the validation seeds overlap the training or held-out seeds.
+    """
+    if not generated_cfg:
+        raise ValueError("validation_seeds needs generated networks in the pool (pool.generated)")
+    first, last = validation_seeds
+    for label, other in (("training", generated_cfg["seeds"]), ("held-out", held_out_seeds)):
+        if other and first <= other[1] and other[0] <= last:
+            raise ValueError(
+                f"Validation seeds {first}-{last} overlap {label} seeds {other[0]}-{other[1]}"
+            )
+    return generated_names(generated_cfg["hosts"], validation_seeds)
 
 
 def run_validation(agent, validation_pool, cfg):
