@@ -6,6 +6,7 @@ import pytest
 
 from scripts import evaluate, train_general
 from scripts.evaluate import (
+    check_networks,
     held_out_networks,
     is_host_wise,
     learned_at_step,
@@ -96,6 +97,28 @@ def test_is_host_wise(tmp_path):
     single.write_text("scenario: tiny\n", encoding="utf-8")
     assert is_host_wise(general)
     assert not is_host_wise(single)
+
+
+def test_is_host_wise_without_pool(tmp_path):
+    """A host-wise run on one scenario (no pool) is found by train_general's settings in its
+    saved config.yml; a train.py run's saved config.yml has none."""
+    config = tmp_path / "general_tiny.yml"
+    config.write_text("scenario: tiny\n", encoding="utf-8")
+    general_run, single_run = tmp_path / "general.yml", tmp_path / "single.yml"
+    general_run.write_text("scenario: tiny\nvalidation_generated: 5\n", encoding="utf-8")
+    single_run.write_text("scenario: tiny\n", encoding="utf-8")
+    assert is_host_wise(config, general_run)
+    assert not is_host_wise(config, single_run)
+    assert not is_host_wise(config, tmp_path / "not_trained.yml")
+
+
+def test_check_networks():
+    """Scenario and generated names pass; a typo or an empty list exits with a message."""
+    check_networks(["tiny", "gen_h8_s3"], "tiny,gen_h8_s3")
+    with pytest.raises(SystemExit, match="Not a network: held_out"):
+        check_networks(["held_out"], "held_out")
+    with pytest.raises(SystemExit, match="No networks to play"):
+        check_networks([], "held-out")
 
 
 @pytest.mark.parametrize("track_tried", [False, True])

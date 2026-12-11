@@ -28,12 +28,16 @@ Reads, for each seed N:
 Writes:
     results/eval/<name>_<dqn or ddqn>_<reward mode>.csv    one row per seed
 
-Host-wise runs (trained by scripts/train_general.py; their config has a `pool`) are played on
-several networks instead of one, through CommonView, with track_tried if they were trained with
-it. --networks picks them: "validation" (default: the run's validation networks), "held-out"
-(the run's held_out scenarios and generated seeds, never trained on), or a comma-separated list
-of network names. Each episode uses PenGym's reward and stops at the network's step limit or
-the run's test_max_steps. A greedy agent whose best actions are almost tied can choose differently
+Host-wise runs (trained by scripts/train_general.py: their config has a `pool`, or their saved
+config.yml has train_general's settings) are played on several networks instead of one, through
+CommonView, with track_tried if they were trained with it. --networks picks them:
+    validation   (default) the networks that picked the run's checkpoint in training: the pool's
+                 scenarios, which it also trained on, plus its validation generated networks
+                 (training networks too, unless the config sets validation_seeds)
+    held-out     the run's held_out scenarios and generated seeds, never used in training
+    a,b,...      network names: scenario names (tiny) or generated names (gen_h8_s3)
+Each episode uses PenGym's reward and stops at the network's step limit or the run's
+test_max_steps. A greedy agent whose best actions are almost tied can choose differently
 with a different number of CPU threads (the sums are done in a different order), so --threads
 (default 1) is fixed to make results repeatable. Writes, instead:
     results/eval/<name>_<dqn or ddqn>_<reward mode>_<networks>.csv    one row per seed and network
@@ -60,8 +64,8 @@ from scripts.train import load_config
 from src.agent.dqn_agent import DQNAgent
 from src.agent.greedy import greedy_episode
 from src.env.common_view import n_features
-from src.env.env_setup import make_env
-from src.env.pool import build_network, generated_names, step_limit
+from src.env.env_setup import SCENARIO_DIR, make_env
+from src.env.pool import GENERATED_NAME, build_network, generated_names, step_limit
 from src.env.reward_wrapper import MODES
 
 # pylint: enable=wrong-import-position
@@ -155,10 +159,36 @@ def evaluate_run(run_name, n_episodes, threshold):
     }
 
 
-def is_host_wise(config_path):
-    """True if the config is for scripts/train_general.py (it has a `pool`)."""
+def is_host_wise(config_path, saved_config=None):
+    """True if the runs come from scripts/train_general.py.
+
+    That is when the config has a `pool`, or when saved_config (a run's results/<run>/config.yml)
+    has train_general's own settings: a host-wise run on one scenario, like
+    configs/general_tiny.yml, has no pool.
+    """
     with open(config_path, encoding="utf-8") as f:
-        return "pool" in (yaml.safe_load(f) or {})
+        if "pool" in (yaml.safe_load(f) or {}):
+            return True
+    if saved_config is None or not Path(saved_config).is_file():
+        return False
+    with open(saved_config, encoding="utf-8") as f:
+        return "validation_generated" in (yaml.safe_load(f) or {})
+
+
+def check_networks(names, which):
+    """Exit with a clear message if there are no networks to play or a name is not a network."""
+    if not names:
+        sys.exit(f"No networks to play for --networks {which!r}: the run's config has none.")
+    unknown = [
+        name
+        for name in names
+        if not GENERATED_NAME.fullmatch(name) and not (SCENARIO_DIR / f"{name}.yml").is_file()
+    ]
+    if unknown:
+        sys.exit(
+            f"Not a network: {', '.join(unknown)}. Use --networks validation, held-out, or "
+            "network names: scenario names (e.g. tiny) or generated names (e.g. gen_h8_s3)."
+        )
 
 
 def held_out_networks(cfg):
@@ -330,7 +360,8 @@ def main():
     parser.add_argument(
         "--networks",
         default="validation",
-        help="Host-wise runs only: validation, held-out, or comma-separated network names",
+        help="Host-wise runs only: validation (the networks that picked the checkpoint), "
+        "held-out (never trained on), or comma-separated network names",
     )
     parser.add_argument(
         "--threads", type=int, default=1, help="CPU threads for PyTorch (fixed for repeatability)"
@@ -339,7 +370,8 @@ def main():
     torch.set_num_threads(args.threads)
 
     seeds = [int(s) for s in args.seeds.split(",")]
-    host_wise = is_host_wise(args.config)
+    first_run = train_general.load_config(args.config, seeds[0], args.name, args.reward)["run_name"]
+    host_wise = is_host_wise(args.config, REPO_ROOT / "results" / first_run / "config.yml")
     # The same names scripts/train.py or scripts/train_general.py gave the runs
     loader = train_general.load_config if host_wise else load_config
     runs = [loader(args.config, seed, args.name, args.reward)["run_name"] for seed in seeds]
@@ -363,6 +395,7 @@ def main():
     if host_wise:
         with open(REPO_ROOT / "results" / runs[0] / "config.yml", encoding="utf-8") as f:
             networks = networks_for(yaml.safe_load(f), args.networks)
+        check_networks(networks, args.networks)
         rows = [row for run in runs for row in evaluate_host_wise_run(run, networks, args.episodes)]
         print_host_wise_table(rows)
         label = args.networks if args.networks in ("validation", "held-out") else "custom"
