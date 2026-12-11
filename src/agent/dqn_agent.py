@@ -8,6 +8,7 @@ from torch import nn
 
 from src.agent.host_q_network import HostQNetwork
 from src.agent.q_network import QNetwork
+from src.env.common_view import N_FEATURES
 
 
 def mask_out(scores, action_mask):
@@ -32,6 +33,7 @@ class DQNAgent:
         and the target network scores it. If False, plain DQN.
         host_wise: if True, use HostQNetwork, which works on any CommonView network, so
         obs_size and n_actions are not needed. If False, QNetwork for one network.
+        n_features: numbers per host row for HostQNetwork (common_view.n_features()).
     """
 
     def __init__(
@@ -44,6 +46,7 @@ class DQNAgent:
         gamma=0.99,
         double=False,
         host_wise=False,
+        n_features=N_FEATURES,
     ):
         self.n_actions = n_actions
         self.device = device
@@ -53,8 +56,8 @@ class DQNAgent:
         # Network learns and picks actions, and the target network (a frozen copy of it)
         # computes targets
         if host_wise:
-            self.q_net = HostQNetwork(hidden_size).to(device)
-            self.target_net = HostQNetwork(hidden_size).to(device)
+            self.q_net = HostQNetwork(hidden_size, n_features).to(device)
+            self.target_net = HostQNetwork(hidden_size, n_features).to(device)
         else:
             self.q_net = QNetwork(obs_size, n_actions, hidden_size).to(device)
             self.target_net = QNetwork(obs_size, n_actions, hidden_size).to(device)

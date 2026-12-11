@@ -1,0 +1,68 @@
+# Wider pool experiment (Dec 10 2026): configs/best_small_pool.yml with 100 generated training
+# networks (seeds 0-99) instead of 20, and a separate validation set (generated seeds 500-519,
+# never trained on). Every other setting is unchanged from best_small_pool.yml.
+# Train with: python scripts/train_general.py --config configs/wider_pool.yml --seed N
+seed: 0
+
+# Every episode is played on a network picked from here
+pool:
+  scenarios: [tiny, tiny-small, small-honeypot, small-linear, medium-single-site]
+  generated:
+    hosts: [3, 12]   # fewest and most hosts, both included
+    seeds: [0, 99]   # generator seeds, both included: 100 networks
+# Share of episodes played on generated networks (the rest are on scenarios)
+generated_fraction: 0.5
+
+# Never trained on; kept for testing on unseen networks (issue #27).
+# Training refuses to start if any of these are also in the pool.
+held_out:
+  scenarios: [medium-multi-site]
+  generated_seeds: [1000, 1049]
+
+# Test episodes (epsilon = 0) every eval_every episodes, on the pool's scenarios plus one
+# generated network per validation seed (20 networks, never trained on; 25 in all).
+# validation_generated is ignored when validation_seeds is set.
+# The checkpoint is the best mean test reward.
+validation_seeds: [500, 519]
+validation_generated: 5
+eval_every: 100
+test_max_steps: 300
+
+# How long to train. Episodes stop at each network's own step limit, or max_episode_steps if
+# it doesn't set one (generated networks don't).
+total_steps: 1000000
+max_episode_steps: 1000
+
+# Network and learning
+hidden_size: 256
+lr: 0.00025
+gamma: 0.9
+double_dqn: true
+
+# Replay buffer (buffer_capacity is per network)
+batch_size: 32
+buffer_capacity: 100000
+learning_starts: 5000
+train_every: 1
+
+# Target network
+target_update: 1000
+
+# Exploration (epsilon drops from start to end over eps_decay_steps)
+eps_start: 1.0
+eps_end: 0.05
+eps_decay_steps: 150000
+
+# Print a progress line every N episodes
+log_every: 50
+
+# "cpu", "cuda" (NVIDIA GPU), or "mps" (Mac GPU)
+device: cpu
+
+redundant_penalty: 20.0
+
+noisy_penalty: 20.0
+
+track_tried: true
+
+reward: shaped

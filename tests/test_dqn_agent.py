@@ -5,7 +5,7 @@ import torch
 
 from src.agent.dqn_agent import DQNAgent
 from src.agent.q_network import QNetwork
-from src.env.common_view import N_FEATURES, CommonView
+from src.env.common_view import N_FEATURES, CommonView, n_features
 from src.env.env_setup import SCENARIO_DIR, make_env
 
 
@@ -65,3 +65,11 @@ def test_greedy_action_skips_missing_actions():
     action_mask[int(scores.argmax())] = False  # the best action is missing from this network
     second_best = int(scores.argsort(descending=True)[1])
     assert agent.act(obs.numpy(), 0.0, action_mask) == second_best
+
+
+def test_host_wise_agent_with_tried_features():
+    """A host-wise agent built for track_tried observations acts on them."""
+    env = CommonView(make_env(SCENARIO_DIR / "tiny.yml", seed=0), track_tried=True)
+    obs, _ = env.reset(seed=0)
+    agent = DQNAgent(host_wise=True, n_features=n_features(True))
+    assert env.action_mask[agent.act(obs, 0.0, env.action_mask)]

@@ -83,6 +83,7 @@ def make_generated_env(
     reward="default",
     redundant_penalty=REDUNDANT_PENALTY,
     noisy_penalty=NOISY_PENALTY,
+    track_tried=False,
     **overrides,
 ):
     """Generate a network with n_hosts hosts and wrap it like make_env + CommonView.
@@ -90,6 +91,7 @@ def make_generated_env(
     seed: decides the network's layout, so the same (n_hosts, seed) always gives the same
         network.
     reward, redundant_penalty, noisy_penalty: the reward the agent learns from, as in make_env.
+    track_tried: passed to CommonView.
     overrides: any other ScenarioGenerator.generate setting, to change GENERATOR_SETTINGS.
     """
     settings = {**GENERATOR_SETTINGS, **overrides}
@@ -98,4 +100,5 @@ def make_generated_env(
     return CommonView(
         RewardWrapper(memory, reward, redundant_penalty, noisy_penalty),
         aliases=generated_aliases(env.unwrapped.scenario),
+        track_tried=track_tried,
     )

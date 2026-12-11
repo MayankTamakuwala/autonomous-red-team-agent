@@ -21,9 +21,10 @@ each episode is played on a network picked from it (see src/env/pool.py). Networ
 
 The checkpoint is picked by test episodes with epsilon = 0 (no random moves): every eval_every
 episodes, one on each validation network (the pool's scenarios plus its first
-validation_generated generated networks), played on separate copies of them. The checkpoint is
-saved when the mean test reward is a new best. Training episodes include random moves, which
-can hide an agent that loops.
+validation_generated generated networks, or the generated networks from the optional
+`validation_seeds: [first, last]`, which must not overlap the training or held-out seeds),
+played on separate copies of them. The checkpoint is saved when the mean test reward is a new
+best. Training episodes include random moves, which can hide an agent that loops.
 
 Writes:
     results/<run_name>/episodes.csv   one row per training episode, with the network it used
@@ -53,6 +54,7 @@ from src.agent.dqn_agent import DQNAgent
 from src.agent.greedy import greedy_episode
 from src.agent.host_replay_buffer import BalancedReplayBuffer
 from src.agent.schedules import linear_epsilon
+from src.env.common_view import n_features
 from src.env.pool import GENERATED_NAME, NetworkPool, check_held_out, generated_names, step_limit
 from src.env.reward_wrapper import NOISY_PENALTY, REDUNDANT_PENALTY
 
@@ -89,6 +91,8 @@ DEFAULTS = {
     "reward": "default",
     "redundant_penalty": REDUNDANT_PENALTY,
     "noisy_penalty": NOISY_PENALTY,
+    # Add the actions already tried on each host to the observation (see CommonView)
+    "track_tried": False,
 }
 
 EPISODE_COLUMNS = [
@@ -132,7 +136,10 @@ def networks_from_config(cfg):
     """The training scenarios, generated networks, and validation networks the config asks for.
 
     Without a `pool`, the pool is just the config's `scenario`. Raises ValueError if a held-out
-    network is also in the pool.
+    network is also in the pool. Validation is the pool's scenarios plus either the first
+    validation_generated training networks or, if the config sets `validation_seeds:
+    [first, last]`, one generated network per seed in that range (never trained on; must not
+    overlap the training or held-out seeds).
     """
     pool = cfg["pool"] or {"scenarios": [Path(cfg["scenario"]).stem]}
     scenarios = list(pool.get("scenarios", []))
@@ -147,8 +154,31 @@ def networks_from_config(cfg):
         held_out.get("generated_seeds"),
     )
 
-    validation = scenarios + generated[: cfg["validation_generated"]]
+    validation_seeds = cfg.get("validation_seeds")
+    if validation_seeds:
+        validation = scenarios + separate_validation(
+            validation_seeds, generated_cfg, held_out.get("generated_seeds")
+        )
+    else:
+        validation = scenarios + generated[: cfg["validation_generated"]]
     return scenarios, generated, validation
+
+
+def separate_validation(validation_seeds, generated_cfg, held_out_seeds):
+    """Generated validation networks from their own seeds, (first, last) both included.
+
+    Host counts come from the pool's `generated.hosts`. Raises ValueError if the pool has no
+    generated networks, or if the validation seeds overlap the training or held-out seeds.
+    """
+    if not generated_cfg:
+        raise ValueError("validation_seeds needs generated networks in the pool (pool.generated)")
+    first, last = validation_seeds
+    for label, other in (("training", generated_cfg["seeds"]), ("held-out", held_out_seeds)):
+        if other and first <= other[1] and other[0] <= last:
+            raise ValueError(
+                f"Validation seeds {first}-{last} overlap {label} seeds {other[0]}-{other[1]}"
+            )
+    return generated_names(generated_cfg["hosts"], validation_seeds)
 
 
 def run_validation(agent, validation_pool, cfg):
@@ -275,16 +305,23 @@ def train(cfg):
         cfg["generated_fraction"],
         seed=cfg["seed"],
         reward_settings=reward_settings,
+        track_tried=cfg["track_tried"],
     )
     # Separate copies for testing, so a test never interrupts a training episode. This pool
     # is never picked from; it only builds and keeps the validation networks.
-    validation_pool = NetworkPool(validation, seed=cfg["seed"], reward_settings=reward_settings)
+    validation_pool = NetworkPool(
+        validation,
+        seed=cfg["seed"],
+        reward_settings=reward_settings,
+        track_tried=cfg["track_tried"],
+    )
     agent = DQNAgent(
         hidden_size=cfg["hidden_size"],
         lr=cfg["lr"],
         gamma=cfg["gamma"],
         double=cfg["double_dqn"],
         host_wise=True,
+        n_features=n_features(cfg["track_tried"]),
         device=cfg["device"],
     )
     # One buffer per network, so a network it can't solve yet doesn't crowd out the others.
