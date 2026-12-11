@@ -70,6 +70,12 @@ def test_validation_seeds_must_not_overlap(seeds, match):
         networks_from_config(_pool_cfg(validation_seeds=seeds))
 
 
+def test_validation_seeds_must_be_a_range():
+    """A reversed range would silently give no validation networks, so it is an error."""
+    with pytest.raises(ValueError, match="first <= last"):
+        networks_from_config(_pool_cfg(validation_seeds=[519, 500]))
+
+
 def test_validation_seeds_need_generated_pool():
     """validation_seeds without generated networks in the pool is an error."""
     cfg = {**DEFAULTS, "pool": {"scenarios": ["tiny"]}, "validation_seeds": [500, 519]}

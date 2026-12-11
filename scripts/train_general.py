@@ -168,10 +168,15 @@ def separate_validation(validation_seeds, generated_cfg, held_out_seeds):
     """Generated validation networks from their own seeds, (first, last) both included.
 
     Host counts come from the pool's `generated.hosts`. Raises ValueError if the pool has no
-    generated networks, or if the validation seeds overlap the training or held-out seeds.
+    generated networks, if the range is not [first, last] with first <= last, or if the
+    validation seeds overlap the training or held-out seeds.
     """
     if not generated_cfg:
         raise ValueError("validation_seeds needs generated networks in the pool (pool.generated)")
+    if len(validation_seeds) != 2 or validation_seeds[0] > validation_seeds[1]:
+        raise ValueError(
+            f"validation_seeds must be [first, last] with first <= last: {validation_seeds}"
+        )
     first, last = validation_seeds
     for label, other in (("training", generated_cfg["seeds"]), ("held-out", held_out_seeds)):
         if other and first <= other[1] and other[0] <= last:
