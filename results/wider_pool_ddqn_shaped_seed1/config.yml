@@ -1,0 +1,50 @@
+batch_size: 32
+buffer_capacity: 100000
+device: cpu
+double_dqn: true
+eps_decay_steps: 150000
+eps_end: 0.05
+eps_start: 1.0
+eval_every: 100
+gamma: 0.9
+generated_fraction: 0.5
+held_out:
+  generated_seeds:
+  - 1000
+  - 1049
+  scenarios:
+  - medium-multi-site
+hidden_size: 256
+learning_starts: 5000
+log_every: 50
+lr: 0.00025
+max_episode_steps: 1000
+noisy_penalty: 20.0
+pool:
+  generated:
+    hosts:
+    - 3
+    - 12
+    seeds:
+    - 0
+    - 99
+  scenarios:
+  - tiny
+  - tiny-small
+  - small-honeypot
+  - small-linear
+  - medium-single-site
+redundant_penalty: 20.0
+reward: shaped
+run_name: wider_pool_ddqn_shaped_seed1
+scenario: external/PenGym/database/scenarios/tiny.yml
+seed: 1
+target_update: 1000
+test_max_steps: 300
+total_steps: 1000000
+track_tried: true
+train_every: 1
+validation_generated: 5
+validation_seeds:
+- 500
+- 519
