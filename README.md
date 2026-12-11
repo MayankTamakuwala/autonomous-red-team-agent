@@ -174,6 +174,14 @@ python scripts/compare_runs.py --config tiny-small --groups ddqn_default ddqn_sp
 **Reward modes** (sparse, default, and shaped reward on five scenarios): the results and the
 commands to rerun them are in [doc/reward-modes.md](doc/reward-modes.md).
 
+**Baselines** (a random agent on every scenario, and PenGym's fixed attack paths on
+medium-multi-site), for comparing with the trained agents:
+
+```bash
+python scripts/baseline.py                  # 30 episodes per scenario; saves results/baseline/baseline.csv
+python scripts/baseline.py --episodes 100   # more episodes
+```
+
 _Other experiments: to be added._
 
 ## Code Organization
