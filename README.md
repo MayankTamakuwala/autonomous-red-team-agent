@@ -171,6 +171,27 @@ python scripts/compare_runs.py --config tiny-small --groups ddqn_default ddqn_sp
 
 ## Reproducing Results
 
+**Pretrained agents** (no training needed): the repository includes the trained per-network
+Double DQN agents (default reward) for all six configs, 5 seeds each. The weights are in
+`checkpoints/`, and each run's settings and training log are in `results/<run>/`. They load on
+any device (CPU, CUDA, or MPS).
+
+```bash
+python scripts/evaluate.py --config configs/tiny.yml                   # scores tiny_ddqn_default_seed0 ... seed4
+python scripts/visualize.py --run medium-multi-site_ddqn_default_seed0  # replays one in the GUI
+```
+
+The run name says which experiment a file belongs to:
+
+| Experiment | Run names | Weights |
+|---|---|---|
+| Random agent, PenGym's fixed attack paths | none | not needed: `python scripts/baseline.py` reruns them in seconds |
+| Per-network agents, default reward | `<config>_ddqn_default_seed<N>` | included |
+| Per-network agents, sparse or shaped reward | `<config>_ddqn_sparse_seed<N>`, `<config>_ddqn_shaped_seed<N>` | not included yet |
+| General agent (one agent for many networks) | `general_<pool>_ddqn_<reward>_seed<N>` | not included yet |
+
+Training a run with the same name replaces its files.
+
 **Reward modes** (sparse, default, and shaped reward on five scenarios): the results and the
 commands to rerun them are in [doc/reward-modes.md](doc/reward-modes.md).
 
