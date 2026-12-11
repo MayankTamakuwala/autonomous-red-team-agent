@@ -10,8 +10,8 @@ learning_starts: 2000
 log_every: 20
 lr: 0.0005
 max_episode_steps: 1000
-noisy_penalty: 3.0
-redundant_penalty: 1.0
+noisy_penalty: 3
+redundant_penalty: 1
 reward: default
 run_name: tiny-small_ddqn_default_seed4
 scenario: external/PenGym/database/scenarios/tiny-small.yml
