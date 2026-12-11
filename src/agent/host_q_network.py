@@ -28,12 +28,13 @@ class HostQNetwork(nn.Module):
     A batch produces (batch_size, n_hosts * 12) scores.
     """
 
-    def __init__(self, hidden_size=64):
+    def __init__(self, hidden_size=64, n_features=N_FEATURES):
+        """n_features: numbers per host row (more than N_FEATURES with CommonView's track_tried)."""
         super().__init__()
 
         # Turn each host's raw features into a more useful representation.
         # The same layer is used for every host.
-        self.host_layer = nn.Sequential(nn.Linear(N_FEATURES, hidden_size), nn.ReLU())
+        self.host_layer = nn.Sequential(nn.Linear(n_features, hidden_size), nn.ReLU())
 
         # Score a host's actions using three things:
         #   1. The host's own description.

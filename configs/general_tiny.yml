@@ -1,0 +1,35 @@
+# First check for the general (host-wise) agent: tiny only, should reach about 194.
+scenario: external/PenGym/database/scenarios/tiny.yml
+seed: 0
+
+# How long to train
+total_steps: 20000
+max_episode_steps: 1000
+
+# Network and learning (gamma 0.9 and lr 0.00025 solved tiny on 10/10 seeds in issue #25)
+hidden_size: 64
+lr: 0.00025
+gamma: 0.9
+double_dqn: true
+
+# Replay buffer (buffer_capacity is per network)
+batch_size: 32
+buffer_capacity: 50000
+learning_starts: 1000
+train_every: 1
+
+# Target network
+target_update: 500
+
+# Exploration (epsilon drops from start to end over eps_decay_steps)
+eps_start: 1.0
+eps_end: 0.05
+eps_decay_steps: 10000
+
+# Print a progress line every log_every episodes, and play a test episode
+# (epsilon = 0) every eval_every episodes to pick the checkpoint
+log_every: 20
+eval_every: 20
+
+# "cpu", "cuda" (NVIDIA GPU), or "mps" (Mac GPU)
+device: cpu

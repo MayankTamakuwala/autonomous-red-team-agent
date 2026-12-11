@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.env.layout_guard import LayoutGuard
 from src.env.memory_wrapper import MemoryWrapper
 from src.env.reward_wrapper import NOISY_PENALTY, REDUNDANT_PENALTY, RewardWrapper
 
@@ -75,6 +76,9 @@ def make_env(
             env = pengym.load(str(scenario), flat_obs=flat_obs)
         else:
             env = pengym.create_environment(str(scenario), flat_obs=flat_obs)
+
+    # Save this network's HostVector layout now, before another network overwrites it
+    env = LayoutGuard(env)
 
     if seed is not None:
         np.random.seed(seed)

@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.env.common_view import ACTION_TYPES, N_FEATURES, SERVICES, CommonView
+from src.env.common_view import ACTION_TYPES, N_FEATURES, SERVICES, CommonView, n_features
 from src.env.env_setup import SCENARIO_DIR, make_env
 
 
@@ -59,3 +59,27 @@ def test_action_the_network_does_not_have():
     env.reset(seed=0)
     with pytest.raises(ValueError):
         env.step(action(env, (1, 0), "e_samba"))
+
+
+def test_track_tried_marks_actions_taken_this_episode():
+    """With track_tried, a host's row shows which action types were already taken on it."""
+    env = CommonView(make_env(SCENARIO_DIR / "tiny.yml", seed=0), track_tried=True)
+    obs, _ = env.reset(seed=0)
+    assert obs.shape == (3 + 1, n_features(True))
+    assert not obs[:, N_FEATURES:].any()  # nothing tried yet
+
+    obs, *_ = env.step(action(env, (1, 0), "service_scan"))
+    obs, *_ = env.step(action(env, (1, 0), "service_scan"))  # reveals nothing new
+    tried = obs[0, N_FEATURES:]
+    assert tried[ACTION_TYPES.index("service_scan")] == 1
+    assert tried.sum() == 1
+    assert not obs[1:, N_FEATURES:].any()  # other hosts and the result row untouched
+
+    obs, _ = env.reset(seed=0)
+    assert not obs[:, N_FEATURES:].any()  # forgotten at the start of each episode
+
+
+def test_track_tried_off_by_default():
+    """Without track_tried the observation keeps its 15 columns (old checkpoints still load)."""
+    obs, _ = common_env("tiny").reset(seed=0)
+    assert obs.shape[1] == N_FEATURES == n_features(False)
