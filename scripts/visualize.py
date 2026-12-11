@@ -7,11 +7,17 @@ Usage:
     python scripts/visualize.py                                         # most recent run
     python scripts/visualize.py --scenario external/PenGym/database/scenarios/small-honeypot.yml
     python scripts/visualize.py --run tiny_ddqn_default_seed0 --save-charts tiny.png
+    python scripts/visualize.py --run wider_pool_ddqn_shaped_seed0 --network gen_h10_s1048
 
 A run is what scripts/train.py writes for one config, algorithm, reward mode, and seed, named
 <config>_<dqn or ddqn>_<reward>_seed<N>:
 results/<run>/config.yml (its settings, including the scenario), results/<run>/episodes.csv,
 and checkpoints/<run>.pt. Without a checkpoint, the replay uses a random agent.
+
+A run from scripts/train_general.py (a general agent) can play any network: --network picks it,
+as a scenario name (tiny, medium-multi-site) or a generated network name (gen_<hosts>_s<seed>,
+e.g. gen_h10_s1048). Without --network it plays the first scenario of its training pool.
+--scenario also takes a generated network name.
 """
 
 import argparse
@@ -29,7 +35,15 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 # pylint: disable=wrong-import-position
 from src.viz.app import App
 from src.viz.charts import save_training_figure
-from src.viz.session import AgentPolicy, RandomPolicy, Session, load_agent
+from src.env.env_setup import SCENARIO_DIR
+from src.viz.session import (
+    AgentPolicy,
+    HostWiseAgent,
+    HostWisePolicy,
+    RandomPolicy,
+    Session,
+    load_agent,
+)
 from src.viz.training_log import read_log
 
 # pylint: enable=wrong-import-position
@@ -48,6 +62,10 @@ def parse_args():
         "--run", help="Run name, e.g. tiny_ddqn_default_seed0 (default: most recent run)"
     )
     source.add_argument("--scenario", help="Scenario .yml path or NASim name, without a run")
+    parser.add_argument(
+        "--network",
+        help="General-agent runs only: network to play, e.g. tiny or gen_h10_s1048",
+    )
     parser.add_argument("--model", help="Checkpoint to load instead of the run's own")
     parser.add_argument("--log", help="episodes.csv to chart instead of the run's own")
     parser.add_argument("--random", action="store_true", help="Replay a random agent")
@@ -98,12 +116,32 @@ def resolve_run(args):
             sys.exit("No runs in results/ yet: train one with scripts/train.py, or use --scenario")
         run = runs[0]
     cfg = load_run_config(run)
-    scenario = repo_path(cfg["scenario"])
-    scenario = scenario if scenario.is_file() else cfg["scenario"]
     model = args.model or CHECKPOINT_DIR / f"{run}.pt"
     log = args.log or RESULTS_DIR / run / "episodes.csv"
+    if "pool" in cfg:  # a general agent from scripts/train_general.py
+        scenario = network_path(args.network or default_network(cfg))
+        max_steps = cfg.get("test_max_steps") or cfg.get("max_episode_steps")
+    else:
+        if args.network:
+            sys.exit(f"{run} is a per-network run, so it only plays its own network")
+        scenario = repo_path(cfg["scenario"])
+        scenario = scenario if scenario.is_file() else cfg["scenario"]
+        max_steps = cfg.get("max_episode_steps")
     title = f"{Path(str(scenario)).stem}  ·  {run}"
-    return scenario, cfg.get("max_episode_steps"), model, log, title
+    return scenario, max_steps, model, log, title
+
+
+def default_network(cfg):
+    """The network a general agent plays without --network: its pool's first scenario."""
+    pool = cfg.get("pool") or {}
+    scenarios = pool.get("scenarios") or [Path(cfg["scenario"]).stem]
+    return scenarios[0]
+
+
+def network_path(name):
+    """A scenario name as its PenGym file (like the training pool), or a generated name as is."""
+    path = SCENARIO_DIR / f"{name}.yml"
+    return path if path.is_file() else name
 
 
 def build_policies(args, session, model):
@@ -117,14 +155,18 @@ def build_policies(args, session, model):
             sys.exit(f"No checkpoint at {model}")
         return [random_agent], f"No checkpoint at {model.name}: showing a random agent"
     try:
-        agent = load_agent(model, session.env)
+        agent = load_agent(model, session.env, aliases=session.aliases)
     except ValueError as error:
         if args.model:
             sys.exit(str(error))
         return [random_agent], f"{model.name} doesn't fit this scenario: showing a random agent"
     session.advisor = agent
     session.restart()
-    trained = AgentPolicy(agent, args.epsilon, label=f"trained agent ({model.name})")
+    label = f"trained agent ({model.name})"
+    if isinstance(agent, HostWiseAgent):
+        trained = HostWisePolicy(agent, session, args.epsilon, label=label, seed=args.episode_seed)
+    else:
+        trained = AgentPolicy(agent, args.epsilon, label=label)
     return [trained, random_agent], ""
 
 

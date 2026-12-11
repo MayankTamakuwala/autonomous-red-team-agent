@@ -1,11 +1,24 @@
 """Tests for episode recording, rewinding, and model loading (src/viz/session.py)."""
 
+import math
+
 import pytest
 import torch
 
 from src.agent.dqn_agent import DQNAgent
+from src.env.common_view import n_features
 from src.env.env_setup import SCENARIO_DIR
-from src.viz.session import INTERNET, HostStatus, RandomPolicy, Session, known_facts, load_agent
+from src.viz.session import (
+    DEFAULT_MAX_STEPS,
+    INTERNET,
+    HostStatus,
+    HostWiseAgent,
+    HostWisePolicy,
+    RandomPolicy,
+    Session,
+    known_facts,
+    load_agent,
+)
 
 TINY = SCENARIO_DIR / "tiny.yml"
 
@@ -123,3 +136,53 @@ def test_load_agent_rejects_another_scenarios_checkpoint(tmp_path):
     DQNAgent(10, 4).save(path)
     with pytest.raises(ValueError, match="does not fit this scenario"):
         load_agent(path, session.env)
+
+
+def test_session_on_a_generated_network():
+    """A generated network name builds that network, with a step cap and shared-name aliases."""
+    assert Session("gen_h5_s3").max_steps == DEFAULT_MAX_STEPS  # generated networks set none
+    session = Session("gen_h5_s3", max_steps=30)
+    assert len(session.addresses) == 5
+    assert session.aliases
+    session.run(RandomPolicy(session.n_actions, seed=0))
+    assert session.finished
+
+
+def save_general_agent(tmp_path, track_tried):
+    """Save an untrained general agent's checkpoint and return its path."""
+    torch.manual_seed(0)
+    path = tmp_path / "general.pt"
+    DQNAgent(hidden_size=32, host_wise=True, n_features=n_features(track_tried)).save(path)
+    return path
+
+
+@pytest.mark.parametrize("network", [TINY, "gen_h6_s2"])
+@pytest.mark.parametrize("track_tried", [False, True])
+def test_general_agent_plays_a_session(tmp_path, network, track_tried):
+    """A general agent's checkpoint loads as a HostWiseAgent and plays any network's actions."""
+    path = save_general_agent(tmp_path, track_tried)
+    session = Session(network, max_steps=15)
+    agent = load_agent(path, session.env, aliases=session.aliases)
+    assert isinstance(agent, HostWiseAgent)
+    assert agent.view.track_tried == track_tried
+    session.advisor = agent
+    session.restart()
+
+    frames = session.run(HostWisePolicy(agent, session))
+    assert frames and all(frame.action in session.actions for frame in frames)
+    assert session.head.hints
+    assert all(math.isfinite(value) for frame in session.frames for _, value in frame.hints)
+
+
+def test_general_agent_scores_follow_the_episode(tmp_path):
+    """The record of tried actions comes from the episode, so going back gives the same scores."""
+    path = save_general_agent(tmp_path, track_tried=True)
+    session = Session(TINY)
+    agent = load_agent(path, session.env)
+    start = agent.scores([])
+    assert not torch.equal(agent.scores([0]), start)  # trying an action changes what it sees
+
+    session.step(0)
+    session.step(1)
+    session.rewind(0)
+    assert torch.equal(agent.scores([]), start)
