@@ -198,6 +198,14 @@ Training a run with the same name replaces its files.
 **Reward modes** (sparse, default, and shaped reward on five scenarios): the results and the
 commands to rerun them are in [doc/reward-modes.md](doc/reward-modes.md).
 
+**Baselines** (a random agent on every scenario, and PenGym's fixed attack paths on
+medium-multi-site), for comparing with the trained agents:
+
+```bash
+python scripts/baseline.py                  # 30 episodes per scenario; saves results/baseline/baseline.csv
+python scripts/baseline.py --episodes 100   # more episodes
+```
+
 _Other experiments: to be added._
 
 ## Code Organization
