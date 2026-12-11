@@ -2,44 +2,43 @@
 
 CS 5100: Foundations of AI, Fall 2026, Northeastern University
 
-**Team:** Mayank Devangkumar Tamakuwala, Arun Daniel Kennedy, Hakim Badmus
+Team: Mayank Devangkumar Tamakuwala, Arun Daniel Kennedy, Hakim Badmus
 
 ## Overview
 
-Penetration testing finds weaknesses in a network before real attackers do, but it is slow, expensive,
-and limited by the number of skilled testers available. This project builds reinforcement learning
-agents that learn the core exploration part of that job inside a simulated, partially observable
-network: finding an efficient path to the most valuable hosts without making unnecessary noise.
+Penetration testers look for weaknesses in a network before real attackers find them, but the work
+is slow and expensive, and there are not many people who can do it well. In this project we train
+reinforcement learning agents to do the exploration part of that job in a simulated network. The
+agent only sees what it has discovered so far, and it has to find a short path to the most valuable
+hosts without making unnecessary noise.
 
-The central question is reward design: can a reward teach an agent to behave like a careful tester
-instead of a noisy, brute-force one? We compare three rewards:
+We mainly wanted to know whether the reward alone can make an agent attack like a careful tester
+instead of a brute-force one, so we compare three rewards. The sparse reward only gives the value of
+each sensitive host the agent takes over. The default reward is PenGym's own, which is the same value
+minus the cost of every action. The shaped reward adds a penalty to the default reward for redundant
+actions, which reveal nothing new, and for noisy actions, which are failed exploits or privilege
+escalations.
 
-- **Sparse:** only the value of each sensitive host the agent takes over.
-- **Default:** PenGym's reward, the same value minus the cost of every action.
-- **Shaped:** the default reward plus a penalty for redundant actions (nothing new learned) and noisy
-  actions (failed exploits or privilege escalations).
+Both kinds of agents we train use Double DQN, written from scratch with PyTorch only for the network
+math and no RL libraries. The per-network agents each learn one of six PenGym networks with 3 to 16
+hosts, and they reach the goal in 5 to 12 actions where a random agent needs about 90 to 1,100. The
+general agent is a single agent for many networks. Its host-wise Q-network gives every host the same
+15 features and the same 12 action types, so the same weights work for any number of hosts. It trains
+on PenGym scenarios together with networks from NASim's generator. With the shaped reward it reaches
+the goal on 92% of networks it never saw in training, while with the default or sparse reward it
+barely learns.
 
-We train two kinds of agents, both Double DQN written from scratch (PyTorch only for the network math,
-no RL libraries):
-
-- **Per-network agents:** one agent per network, on six PenGym networks of 3 to 16 hosts. They reach
-  the goal in 5 to 12 actions, where a random agent needs about 90 to 1,100.
-- **General agent:** one agent for many networks. A host-wise Q-network gives every host the same 15
-  features and the same 12 action types, so the same weights work for any number of hosts. It trains
-  on PenGym scenarios and networks from NASim's generator. With the shaped reward it reaches the goal
-  on 92% of networks it never saw in training; with the default or sparse reward it barely learns.
-
-The environment is [PenGym](https://github.com/cyb3rlab/PenGym) in simulation mode (built on
-[NASim](https://github.com/Jjschwartz/NetworkAttackSimulator)).
+Everything runs in [PenGym](https://github.com/cyb3rlab/PenGym)'s simulation mode, which is built on
+[NASim](https://github.com/Jjschwartz/NetworkAttackSimulator).
 
 ## Environment Setup
 
-Everything runs in PenGym's **simulation mode**, which is pure Python. You do **not** need Metasploit, nmap,
-KVM, or CyRIS (those are only for PenGym's real cyber-range mode). Tested with Python 3.12 on macOS.
+PenGym's simulation mode is pure Python, so you don't need Metasploit, nmap, KVM, or CyRIS. Those are
+only used by PenGym's real cyber-range mode. We tested the setup with Python 3.12 on macOS.
 
 ### 1. Clone the repository with its submodule
 
-PenGym is included as a git submodule in `external/PenGym`, so clone with `--recurse-submodules`:
+PenGym is included as a git submodule in `external/PenGym`, so clone with `--recurse-submodules`.
 
 ```bash
 git clone --recurse-submodules https://github.com/MayankTamakuwala/autonomous-red-team-agent.git
@@ -72,7 +71,7 @@ Run a random agent on PenGym's `medium-multi-site` scenario:
 python scripts/smoke_test.py
 ```
 
-It should print the action and observation sizes, then one line per episode. Other options:
+It should print the action and observation sizes, then one line per episode. A few other options:
 
 ```bash
 python scripts/smoke_test.py --scenario tiny --episodes 20   # NASim built-in benchmark
@@ -93,8 +92,8 @@ sed "s|^pengym_source:.*|pengym_source: \"${PWD#/}/external/PenGym\"|" \
 PenGym builds this path by prepending `/`, so this demo assumes macOS or Linux. On Windows, use WSL for this
 step (the smoke test above does not need a config file).
 
-Then run it. The `-n -d` flags must come **before** the config path, otherwise they are ignored and PenGym
-tries to connect to a Metasploit server:
+Then run it. The `-n -d` flags have to come before the config path. Otherwise PenGym ignores them and
+tries to connect to a Metasploit server.
 
 ```bash
 cd external/PenGym
@@ -129,19 +128,22 @@ pytest
 
 ## Demo GUI
 
-`scripts/visualize.py` opens a window with two views; Tab switches between them.
+`scripts/visualize.py` opens a window with two views, and Tab switches between them.
 
-- **Attack replay:** the network as a radial map. The attacker sits in the center and each ring is one
-  more hop from the internet; a subnet is an arc of hosts on its ring. An episode plays step by step:
-  each action travels from the host it was launched from, and hosts change as the agent discovers them
-  (cyan), gets a user shell (`$`, amber), and gets root (`#`, red). Gold rings mark sensitive hosts and
-  dashed magenta rings mark honeypots. The side panel shows the action, its result and reward, the
-  running total, redundant and failed action counts, and the trained agent's top-scored next actions.
-- **Training charts:** total reward and steps per episode from a run's `episodes.csv`, with a
-  20-episode moving average, plotted against training steps so curves from different runs line up.
+The attack replay draws the network as a radial map. The attacker sits in the center, each ring is
+one more hop from the internet, and a subnet is an arc of hosts on its ring. An episode plays step by
+step. Each action travels from the host it was launched from, and hosts change color as the agent
+discovers them (cyan), gets a user shell (`$`, amber), and gets root (`#`, red). Gold rings mark
+sensitive hosts and dashed magenta rings mark honeypots. The side panel shows the action, its result
+and reward, the running total, the number of redundant and failed actions, and the trained agent's
+top-scored next actions.
 
-Train a config, then open the GUI for the run it produced. Runs are named
-`<config>_<dqn or ddqn>_<reward>_seed<N>`:
+The training charts show total reward and steps per episode from a run's `episodes.csv`, with a
+20-episode moving average. They are plotted against training steps, so curves from different runs
+line up.
+
+To try it, train a config and then open the GUI for the run it produced. Runs are named
+`<config>_<dqn or ddqn>_<reward>_seed<N>`.
 
 ```bash
 python scripts/train.py --config configs/tiny.yml
@@ -150,7 +152,7 @@ python scripts/visualize.py --run tiny_ddqn_default_seed0
 
 This reads the run's settings from `results/tiny_ddqn_default_seed0/config.yml`, replays
 `checkpoints/tiny_ddqn_default_seed0.pt` (or a random agent if there is no checkpoint), and charts
-`results/tiny_ddqn_default_seed0/episodes.csv`. Other options:
+`results/tiny_ddqn_default_seed0/episodes.csv`. Some other ways to open it:
 
 ```bash
 python scripts/visualize.py --run tiny_ddqn_default_seed2           # another seed
@@ -160,17 +162,20 @@ python scripts/visualize.py --scenario external/PenGym/database/scenarios/small-
 python scripts/visualize.py --run tiny_ddqn_default_seed0 --save-charts tiny.png  # charts as image
 ```
 
-**Manual mode** (M, or `--manual`): click a host and pick an action from its menu. Backspace undoes
-the last action, and T lets the agent take over from the current state. Pressing M during a replay
-takes control from the step on screen.
+In manual mode (press M, or start with `--manual`) you click a host and pick an action from its menu.
+Backspace undoes the last action, and T lets the agent take over from the current state. Pressing M
+during a replay takes control from the step on screen.
 
-**Keys:** Space play/pause · ←/→ step · Home/End jump · +/− speed · A switch between the trained and
-random agent · N new episode · G show the hidden ground truth on hover · H list all keys.
+The other keys are Space to play or pause, the left and right arrows to step, Home and End to jump,
++ and − to change the speed, A to switch between the trained and the random agent, N for a new
+episode, G to show the hidden ground truth on hover, and H to list all keys.
 
-**Comparing runs:** `scripts/compare_runs.py` puts the training curves of several runs on one chart
-and saves it as an image. Runs that differ only by seed are averaged into one line, with a band for
-the spread across seeds. Besides reward and steps per episode, it plots the share of actions that
-were redundant and noisy. This compares the three rewards on tiny-small and saves
+### Comparing runs
+
+`scripts/compare_runs.py` puts the training curves of several runs on one chart and saves it as an
+image. Runs that differ only by seed are averaged into one line, with a band showing the spread
+across seeds. Besides reward and steps per episode, it also plots the share of actions that were
+redundant or noisy. This command compares the three rewards on tiny-small and saves
 `results/comparison_tiny-small.png`:
 
 ```bash
@@ -179,12 +184,14 @@ python scripts/compare_runs.py --config tiny-small --groups ddqn_default ddqn_sp
 
 ## Reproducing Results
 
-**Pretrained agents** (no training needed): the repository includes the trained per-network
-Double DQN agents, 5 seeds each: the default reward on all six configs, and the sparse and shaped
-rewards on the five configs of the reward comparison. It also includes the tuned general agent, 3
-seeds each, on the small pool (`best_small_pool.yml`) and the wider pool (`wider_pool.yml`). The
-weights are in `checkpoints/`, and each run's settings and training log are in `results/<run>/`.
-They load on any device (CPU, CUDA, or MPS).
+### Pretrained agents
+
+You can check our results without training anything. The repository includes the trained
+per-network Double DQN agents with 5 seeds each: the default reward on all six configs, and the sparse
+and shaped rewards on the five configs of the reward comparison. It also includes the tuned general
+agent with 3 seeds, trained on the small pool (`best_small_pool.yml`) and on the wider pool
+(`wider_pool.yml`). The weights are in `checkpoints/`, and each run's settings and training log are in
+`results/<run>/`. They load on any device (CPU, CUDA, or MPS).
 
 ```bash
 python scripts/evaluate.py --config configs/tiny.yml                   # scores tiny_ddqn_default_seed0 ... seed4
@@ -197,19 +204,21 @@ python scripts/evaluate.py --config configs/wider_pool.yml --reward shaped --see
 python scripts/evaluate.py --config configs/best_small_pool.yml --reward shaped --seeds 0,1,2 --networks held-out --episodes 5
 ```
 
-The run name says which experiment a file belongs to:
+The run name tells you which experiment a file belongs to.
 
 | Experiment | Run names | Weights |
 |---|---|---|
-| Random agent, PenGym's fixed attack paths | none | not needed: `python scripts/baseline.py` reruns them in seconds |
+| Random agent, PenGym's fixed attack paths | none | not needed, `python scripts/baseline.py` reruns them in seconds |
 | Per-network agents, default reward | `<config>_ddqn_default_seed<N>` | included |
-| Per-network agents, sparse or shaped reward | `<config>_ddqn_sparse_seed<N>`, `<config>_ddqn_shaped_seed<N>` | included (all configs except medium-multi-site) |
-| General agent (one agent for many networks) | `<pool config>_ddqn_<reward>_seed<N>`, e.g. `wider_pool_ddqn_shaped_seed0` | included: `wider_pool` and `best_small_pool`, shaped, seeds 0-2 |
+| Per-network agents, sparse or shaped reward | `<config>_ddqn_sparse_seed<N>`, `<config>_ddqn_shaped_seed<N>` | included for all configs except medium-multi-site |
+| General agent (one agent for many networks) | `<pool config>_ddqn_<reward>_seed<N>`, e.g. `wider_pool_ddqn_shaped_seed0` | included for `wider_pool` and `best_small_pool`, shaped, seeds 0-2 |
 
-Training a run with the same name replaces its files.
+If you train a run with the same name, its files are replaced.
 
-**Per-network agents** (one agent per network, `scripts/train.py`): train one seed, or all five, then
-score them with exploration turned off.
+### Per-network agents
+
+`scripts/train.py` trains one agent per network. Train one seed or all five, then score them with
+exploration turned off.
 
 ```bash
 python scripts/train.py --config configs/tiny.yml                    # tiny_ddqn_default_seed0
@@ -217,21 +226,27 @@ python scripts/train.py --config configs/tiny.yml --seed 1 --reward shaped
 python scripts/evaluate.py --config configs/tiny.yml                 # seeds 0-4; saves results/eval/
 ```
 
-Training takes under a minute for tiny and longer for bigger networks (medium: 500,000 steps).
+Training takes under a minute for tiny and longer for bigger networks (medium runs for 500,000
+steps).
 
-**Reward modes** (sparse, default, and shaped reward on five scenarios): the results and the
-commands to rerun them are in [doc/reward-modes.md](doc/reward-modes.md).
+### Reward modes
 
-**General agent** (one agent for many networks, `scripts/train_general.py`). Each config sets its
-training pool, its validation networks (which pick the saved checkpoint), and its held-out networks
-(never used in training: medium-multi-site and generated networks 1000 to 1049).
+The comparison of the sparse, default, and shaped rewards on five scenarios, with the commands to
+rerun it, is in [doc/reward-modes.md](doc/reward-modes.md).
+
+### General agent
+
+`scripts/train_general.py` trains one agent for many networks. Each config sets the training pool, the
+validation networks that pick the saved checkpoint, and the held-out networks. The held-out networks
+are never used in training. They are medium-multi-site and the generated networks with seeds 1000 to
+1049.
 
 | Config | Training pool | What it shows |
 |---|---|---|
-| `configs/general_tiny.yml` | tiny only | the host-wise agent learns one network (about 194) |
+| `configs/general_tiny.yml` | tiny only | the host-wise agent can learn one network (about 194) |
 | `configs/general_small_pool.yml` | 5 scenarios + 20 generated networks | the starting point before tuning; add `--reward shaped`, `default`, or `sparse` to compare rewards |
-| `configs/best_small_pool.yml` | same pool, tuned | shaped penalties of 20, hidden size 256, `track_tried`: 10 of 10 (its validation networks are also training networks) |
-| `configs/wider_pool.yml` | 5 scenarios + 100 generated networks | the final agent: separate validation networks, 92% of held-out networks reached |
+| `configs/best_small_pool.yml` | same pool, tuned | shaped penalties of 20, hidden size 256, and `track_tried` give 10 of 10, but its validation networks are also training networks |
+| `configs/wider_pool.yml` | 5 scenarios + 100 generated networks | the final agent, with separate validation networks, reaches 92% of held-out networks |
 
 ```bash
 python scripts/train_general.py --config configs/wider_pool.yml --seed 0             # 1M steps
@@ -240,10 +255,12 @@ python scripts/evaluate.py --config configs/wider_pool.yml --reward shaped --see
 python scripts/evaluate.py --config configs/wider_pool.yml --reward shaped --networks validation
 ```
 
-`--reward sparse` or `--reward default` trains the same setup with another reward.
+To train the same setup with another reward, add `--reward sparse` or `--reward default`.
 
-**Baselines** (a random agent on every scenario, and PenGym's fixed attack paths on
-medium-multi-site), for comparing with the trained agents:
+### Baselines
+
+To compare the trained agents with something simple, `scripts/baseline.py` runs a random agent on
+every scenario and replays PenGym's fixed attack paths on medium-multi-site.
 
 ```bash
 python scripts/baseline.py                  # 30 episodes per scenario; saves results/baseline/baseline.csv
