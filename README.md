@@ -158,7 +158,13 @@ python scripts/visualize.py                                         # the most r
 python scripts/visualize.py --run tiny_ddqn_default_seed0 --manual  # you choose the actions
 python scripts/visualize.py --scenario external/PenGym/database/scenarios/small-honeypot.yml
 python scripts/visualize.py --run tiny_ddqn_default_seed0 --save-charts tiny.png  # charts as image
+python scripts/visualize.py --run wider_pool_ddqn_shaped_seed0 --network gen_h10_s1048  # general agent
 ```
+
+A general-agent run can play any network. `--network` takes a scenario name (`tiny`,
+`medium-multi-site`) or a generated network name (`gen_<hosts>_s<seed>`, e.g. `gen_h10_s1048`, which
+it never saw in training). Generated networks show NASim's own names for services and exploits,
+such as `srv_2` and `e_srv_2`.
 
 **Manual mode** (M, or `--manual`): click a host and pick an action from its menu. Backspace undoes
 the last action, and T lets the agent take over from the current state. Pressing M during a replay

@@ -13,10 +13,15 @@ Usage:
     session = Session(SCENARIO_DIR / "tiny.yml", seed=0)
     session.run(RandomPolicy(session.n_actions, seed=0))
     for frame in session.frames: ...
+
+A Session can also play a NASim generated network by name (e.g. "gen_h8_s3", as in
+src/env/pool.py). A general agent from scripts/train_general.py plays through HostWiseAgent and
+HostWisePolicy, which translate between its CommonView actions and the network's own actions.
 """
 
 import contextlib
 import io
+import math
 import random
 from dataclasses import dataclass
 from enum import IntEnum
@@ -25,10 +30,15 @@ import numpy as np
 import torch
 
 from src.agent.dqn_agent import DQNAgent
+from src.env.common_view import ACTION_TYPES, N_FEATURES, CommonView
 from src.env.env_setup import make_env
+from src.env.generated import generated_aliases, make_generated_env
+from src.env.pool import GENERATED_NAME
 
 INTERNET = "internet"  # source of remote actions sent straight from the attacker
 ROOT_ACCESS = 2  # NASim's AccessLevel.ROOT
+# Step cap for networks that don't set their own (generated networks), like max_episode_steps
+DEFAULT_MAX_STEPS = 1000
 
 
 class HostStatus(IntEnum):
@@ -93,23 +103,27 @@ class Session:  # pylint: disable=too-many-instance-attributes
     def __init__(self, scenario, seed=0, max_steps=None, advisor=None):
         """
         Args:
-            scenario: a NASim benchmark name or a path to a scenario .yml (see make_env).
+            scenario: a NASim benchmark name, a path to a scenario .yml (see make_env), or a
+                generated network name such as "gen_h8_s3".
             seed: seeds the env, so the same actions always give the same episode.
             max_steps: ends the episode early, like max_episode_steps in a training config.
             advisor: a DQNAgent whose top-scored actions are stored in every frame, or None.
         """
         self.scenario = scenario
         self.seed = seed
-        self.env = make_env(scenario, seed=seed)
+        self.env = build_env(scenario, seed=seed)
         self.sim = self.env.unwrapped
+        # Generated networks use generic names (srv_0, ...); a general agent needs the shared ones
+        generated = GENERATED_NAME.fullmatch(str(scenario))
+        self.aliases = generated_aliases(self.sim.scenario) if generated else None
         self.network = self.sim.network
         self.addresses = list(self.network.address_space)
         self.n_actions = self.env.action_space.n
         self.actions = [
             describe_action(i, self.sim.action_space.get_action(i)) for i in range(self.n_actions)
         ]
-        limit = self.sim.scenario.step_limit
-        self.max_steps = min(max_steps, limit) if max_steps else limit
+        caps = [n for n in (max_steps, self.sim.scenario.step_limit) if n]
+        self.max_steps = min(caps) if caps else DEFAULT_MAX_STEPS
         self.advisor = advisor
         self.frames = []
         self.obs = None
@@ -138,7 +152,7 @@ class Session:  # pylint: disable=too-many-instance-attributes
         self.env.action_space.seed(self.seed)
         self.obs, _ = self.env.reset(seed=self.seed)
         self._footholds = []
-        self.frames = [Frame(step=0, hosts=self._statuses(), hints=self._hints())]
+        self.frames = [Frame(step=0, hosts=self._statuses(), hints=self._hints(taken=()))]
 
     def step(self, index):
         """Take one action, record its frame, and return it."""
@@ -180,7 +194,7 @@ class Session:  # pylint: disable=too-many-instance-attributes
             learned=_learned(info) if success else None,
             done=bool(done),
             truncated=bool(truncated) or (not done and before.step + 1 >= self.max_steps),
-            hints=self._hints(),
+            hints=self._hints(taken=[f.action.index for f in self.frames[1:]] + [index]),
         )
         self.frames.append(frame)
         return frame
@@ -281,14 +295,85 @@ class Session:  # pylint: disable=too-many-instance-attributes
             return f"firewall blocks {action.service}"
         return "target not reachable yet"
 
-    def _hints(self, k=3):
+    def _hints(self, taken, k=3):
+        """The advisor's top k actions and their Q-values, after the actions in `taken`."""
         if self.advisor is None:
             return ()
-        with torch.no_grad():
-            obs = torch.as_tensor(self.obs, dtype=torch.float32, device=self.advisor.device)
-            scores = self.advisor.q_net(obs)
+        if isinstance(self.advisor, HostWiseAgent):
+            scores = self.advisor.scores(taken)
+        else:
+            with torch.no_grad():
+                obs = torch.as_tensor(self.obs, dtype=torch.float32, device=self.advisor.device)
+                scores = self.advisor.q_net(obs)
         top = torch.topk(scores, min(k, self.n_actions))
-        return tuple((self.actions[int(i)], float(v)) for v, i in zip(top.values, top.indices))
+        return tuple(
+            (self.actions[int(i)], float(v))
+            for v, i in zip(top.values, top.indices)
+            if math.isfinite(float(v))
+        )
+
+
+class HostWiseAgent:
+    """A general agent from scripts/train_general.py, playing one network in a Session.
+
+    The agent sees the network through CommonView, so it scores CommonView actions (host * 12 +
+    action type). This turns those scores into the network's own action numbers, which is what
+    the Session and the GUI use.
+    """
+
+    def __init__(self, agent, env, track_tried=False, aliases=None):
+        """
+        Args:
+            agent: a DQNAgent created with host_wise=True.
+            env: the Session's env (make_env's wrappers, without CommonView).
+            track_tried: the agent was trained with CommonView's track_tried.
+            aliases: shared names for a generated network's own names (Session.aliases).
+        """
+        self.agent = agent
+        self.device = agent.device
+        self.n_actions = env.action_space.n
+        self.view = CommonView(env, aliases=aliases, track_tried=track_tried)
+        # For every CommonView action, the network's action number (-1 if it doesn't have it)
+        self.to_env = self.view.action_table.flatten()
+        self.from_env = {int(a): i for i, a in enumerate(self.to_env) if a >= 0}
+
+    def scores(self, taken):
+        """The agent's score for every action of the network, after the actions in `taken`.
+
+        Actions the agent can't choose get -inf. `taken` rebuilds the record of tried actions,
+        so going back in the episode (undo, rewind) gives the right scores.
+        """
+        self.view.tried[:] = 0
+        for index in taken:
+            if index in self.from_env:
+                host, kind = divmod(self.from_env[index], len(ACTION_TYPES))
+                self.view.tried[host, kind] = 1.0
+        obs = torch.as_tensor(self.view.common_obs(), dtype=torch.float32, device=self.device)
+        with torch.no_grad():
+            common = self.agent.q_net(obs).cpu()
+        scores = torch.full((self.n_actions,), float("-inf"))
+        real = self.to_env >= 0
+        scores[torch.as_tensor(self.to_env[real])] = common[torch.as_tensor(real)]
+        return scores
+
+
+class HostWisePolicy:
+    """Acts with a HostWiseAgent in a Session: its best action, or with probability epsilon a
+    random action it could choose."""
+
+    def __init__(self, agent, session, epsilon=0.0, label="trained agent", seed=0):
+        self.agent = agent
+        self.session = session
+        self.epsilon = epsilon
+        self.label = label
+        self.rng = random.Random(seed)
+
+    def __call__(self, obs):
+        taken = [frame.action.index for frame in self.session.frames[1:]]
+        scores = self.agent.scores(taken)
+        if self.rng.random() < self.epsilon:
+            return self.rng.choice(torch.nonzero(torch.isfinite(scores)).flatten().tolist())
+        return int(scores.argmax())
 
 
 class RandomPolicy:
@@ -316,15 +401,25 @@ class AgentPolicy:
         return self.agent.act(obs, self.epsilon)
 
 
-def load_agent(path, env, device="cpu"):
+def load_agent(path, env, device="cpu", aliases=None):
     """Build a DQNAgent that fits a saved checkpoint and load it with DQNAgent.load.
 
-    Checkpoints only hold weights, so the network's sizes are read from the weight shapes.
+    Checkpoints only hold weights, so the network's sizes are read from the weight shapes. A
+    general agent's checkpoint (from scripts/train_general.py) is returned as a HostWiseAgent,
+    which works on any network; aliases are the Session's, for generated networks.
 
     Raises:
-        ValueError: if the checkpoint was trained on a scenario with different sizes.
+        ValueError: if a per-network checkpoint was trained on a scenario with different sizes.
     """
     state = torch.load(path, map_location=device)
+    if "host_layer.0.weight" in state:
+        hidden_size, n_features = state["host_layer.0.weight"].shape
+        agent = DQNAgent(
+            hidden_size=hidden_size, host_wise=True, n_features=n_features, device=device
+        )
+        agent.load(path)
+        agent.q_net.eval()
+        return HostWiseAgent(agent, env, track_tried=n_features > N_FEATURES, aliases=aliases)
     matrices = [w for name, w in state.items() if name.endswith("weight") and w.dim() == 2]
     hidden_size, obs_size = matrices[0].shape
     n_actions = matrices[-1].shape[0]
@@ -386,6 +481,16 @@ def _learned(info):
     """Facts a successful action revealed about its target, from NASim's result info."""
     learned = {kind: _present(info.get(kind) or {}) for kind in ("os", "services", "processes")}
     return {kind: names for kind, names in learned.items() if names}
+
+
+def build_env(scenario, seed=0):
+    """make_env for a scenario, or the same wrappers for a generated network name like gen_h8_s3."""
+    match = GENERATED_NAME.fullmatch(str(scenario))
+    if not match:
+        return make_env(scenario, seed=seed)
+    with contextlib.redirect_stdout(io.StringIO()):
+        view = make_generated_env(int(match["hosts"]), int(match["seed"]))
+    return view.env  # the GUI drives the network's own actions, without CommonView
 
 
 def _present(flags):
