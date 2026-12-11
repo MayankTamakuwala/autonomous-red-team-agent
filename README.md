@@ -7,22 +7,30 @@ CS 5100: Foundations of AI, Fall 2026, Northeastern University
 ## Overview
 
 Penetration testing finds weaknesses in a network before real attackers do, but it is slow, expensive,
-and limited by the number of skilled testers available. This project builds a reinforcement learning
-agent that learns the core exploration part of that job inside a simulated, partially observable network:
-finding an efficient path to the most valuable targets without generating unnecessary noise.
+and limited by the number of skilled testers available. This project builds reinforcement learning
+agents that learn the core exploration part of that job inside a simulated, partially observable
+network: finding an efficient path to the most valuable hosts without making unnecessary noise.
 
-The central question is reward design: can reward functions teach an agent to behave like a careful,
-patient tester instead of a noisy, brute-force one? We will compare at least two formulations:
+The central question is reward design: can a reward teach an agent to behave like a careful tester
+instead of a noisy, brute-force one? We compare three rewards:
 
-- **Sparse reward:** rewards only reaching the final target.
-- **Shaped reward:** additionally penalizes redundant or noisy actions.
+- **Sparse:** only the value of each sensitive host the agent takes over.
+- **Default:** PenGym's reward, the same value minus the cost of every action.
+- **Shaped:** the default reward plus a penalty for redundant actions (nothing new learned) and noisy
+  actions (failed exploits or privilege escalations).
 
-Agents will be evaluated on total actions per episode, proportion of redundant scans, and steps to goal
-across different network configurations.
+We train two kinds of agents, both Double DQN written from scratch (PyTorch only for the network math,
+no RL libraries):
+
+- **Per-network agents:** one agent per network, on six PenGym networks of 3 to 16 hosts. They reach
+  the goal in 5 to 12 actions, where a random agent needs about 90 to 1,100.
+- **General agent:** one agent for many networks. A host-wise Q-network gives every host the same 15
+  features and the same 12 action types, so the same weights work for any number of hosts. It trains
+  on PenGym scenarios and networks from NASim's generator. With the shaped reward it reaches the goal
+  on 92% of networks it never saw in training; with the default or sparse reward it barely learns.
 
 The environment is [PenGym](https://github.com/cyb3rlab/PenGym) in simulation mode (built on
-[NASim](https://github.com/Jjschwartz/NetworkAttackSimulator)). The policy and learning algorithm are
-implemented from scratch, without pre-built RL libraries.
+[NASim](https://github.com/Jjschwartz/NetworkAttackSimulator)).
 
 ## Environment Setup
 
@@ -191,12 +199,43 @@ The run name says which experiment a file belongs to:
 | Random agent, PenGym's fixed attack paths | none | not needed: `python scripts/baseline.py` reruns them in seconds |
 | Per-network agents, default reward | `<config>_ddqn_default_seed<N>` | included |
 | Per-network agents, sparse or shaped reward | `<config>_ddqn_sparse_seed<N>`, `<config>_ddqn_shaped_seed<N>` | included (all configs except medium-multi-site) |
-| General agent (one agent for many networks) | `general_<pool>_ddqn_<reward>_seed<N>` | not included yet |
+| General agent (one agent for many networks) | `<pool config>_ddqn_<reward>_seed<N>`, e.g. `wider_pool_ddqn_shaped_seed0` | not included yet |
 
 Training a run with the same name replaces its files.
 
+**Per-network agents** (one agent per network, `scripts/train.py`): train one seed, or all five, then
+score them with exploration turned off.
+
+```bash
+python scripts/train.py --config configs/tiny.yml                    # tiny_ddqn_default_seed0
+python scripts/train.py --config configs/tiny.yml --seed 1 --reward shaped
+python scripts/evaluate.py --config configs/tiny.yml                 # seeds 0-4; saves results/eval/
+```
+
+Training takes under a minute for tiny and longer for bigger networks (medium: 500,000 steps).
+
 **Reward modes** (sparse, default, and shaped reward on five scenarios): the results and the
 commands to rerun them are in [doc/reward-modes.md](doc/reward-modes.md).
+
+**General agent** (one agent for many networks, `scripts/train_general.py`). Each config sets its
+training pool, its validation networks (which pick the saved checkpoint), and its held-out networks
+(never used in training: medium-multi-site and generated networks 1000 to 1049).
+
+| Config | Training pool | What it shows |
+|---|---|---|
+| `configs/general_tiny.yml` | tiny only | the host-wise agent learns one network (about 194) |
+| `configs/general_small_pool.yml` | 5 scenarios + 20 generated networks | the starting point before tuning; add `--reward shaped`, `default`, or `sparse` to compare rewards |
+| `configs/best_small_pool.yml` | same pool, tuned | shaped penalties of 20, hidden size 256, `track_tried`: 10 of 10 (its validation networks are also training networks) |
+| `configs/wider_pool.yml` | 5 scenarios + 100 generated networks | the final agent: separate validation networks, 92% of held-out networks reached |
+
+```bash
+python scripts/train_general.py --config configs/wider_pool.yml --seed 0             # 1M steps
+python scripts/evaluate.py --config configs/wider_pool.yml --reward shaped --seeds 0,1,2 \
+    --networks held-out --episodes 1                                                  # unseen networks
+python scripts/evaluate.py --config configs/wider_pool.yml --reward shaped --networks validation
+```
+
+`--reward sparse` or `--reward default` trains the same setup with another reward.
 
 **Baselines** (a random agent on every scenario, and PenGym's fixed attack paths on
 medium-multi-site), for comparing with the trained agents:
@@ -206,11 +245,43 @@ python scripts/baseline.py                  # 30 episodes per scenario; saves re
 python scripts/baseline.py --episodes 100   # more episodes
 ```
 
-_Other experiments: to be added._
-
 ## Code Organization
 
-_To be added._
+```
+configs/                 training settings, one YAML file per experiment
+  tiny.yml ...           per-network agents (scripts/train.py), one per network
+  general_*.yml, best_small_pool.yml, wider_pool.yml
+                         general agent (scripts/train_general.py): pool, validation, held-out
+src/env/                 the environment around PenGym
+  env_setup.py           make_env: builds a PenGym network with the wrappers below
+  memory_wrapper.py      keeps everything the agent has discovered so far in the episode
+  reward_wrapper.py      sparse, default, and shaped rewards; marks redundant and noisy actions
+  common_view.py         gives every network the same 15 features and 12 action types per host
+  generated.py           NASim generated networks, mapped onto the same names
+  pool.py                picks a network for each episode of the general agent
+  layout_guard.py        keeps several networks usable in one program
+src/agent/               the learning agent, written from scratch
+  q_network.py           Q-network for one network (whole observation in, one score per action)
+  host_q_network.py      host-wise Q-network for any number of hosts
+  dqn_agent.py           DQN / Double DQN agent: acts, learns, saves, and loads either network
+  replay_buffer.py       replay buffer for one network
+  host_replay_buffer.py  replay buffers for many networks of different sizes, sampled evenly
+  schedules.py           epsilon schedule for exploration
+  greedy.py              one test episode with no random moves
+src/viz/                 pygame GUI: attack replay, training charts, run comparison
+scripts/                 command-line entry points
+  train.py               trains a per-network agent
+  train_general.py       trains the general agent
+  evaluate.py            scores trained agents with exploration off
+  baseline.py            random agent and PenGym's fixed attack paths
+  compare_runs.py        charts several runs together
+  visualize.py           opens the GUI
+  smoke_test.py          checks the setup with a random agent
+tests/                   pytest tests (run in CI with black and pylint)
+doc/                     notes on PenGym/NASim, the scenarios, and the reward-mode results
+checkpoints/, results/   trained weights, settings, and training logs of the pretrained agents
+external/PenGym          PenGym, as a git submodule
+```
 
 ## References
 
